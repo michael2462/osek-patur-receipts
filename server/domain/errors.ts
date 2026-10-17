@@ -1,0 +1,27 @@
+/** An expected, user-facing failure. `message` is Hebrew and safe to show in the UI. */
+export class DomainError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly status = 400,
+    readonly fields?: Record<string, string>,
+  ) {
+    super(message);
+  }
+}
+
+/** Integrity triggers raise with English messages; this maps them to Hebrew for the UI. */
+const TRIGGER_MESSAGES: [RegExp, string][] = [
+  [/receipt counter can only move forward/, "אפשר רק להגדיל את מספר הקבלה הבא."],
+  [/receipt counter must be above every existing number/, "המספר חייב להיות גדול מכל מספר קבלה קיים."],
+  [/issued receipts are immutable/, "קבלה שהופקה אינה ניתנת לעריכה."],
+  [/issued receipts cannot be deleted/, "קבלה שהופקה אינה ניתנת למחיקה."],
+];
+
+export function translateDbError(err: unknown): DomainError | null {
+  if (!(err instanceof Error) || !/^SqliteError$/.test(err.constructor.name)) return null;
+  for (const [re, msg] of TRIGGER_MESSAGES) {
+    if (re.test(err.message)) return new DomainError("integrity", msg, 409);
+  }
+  return new DomainError("integrity", "הפעולה נדחתה על ידי כללי שלמות הנתונים.", 409);
+}

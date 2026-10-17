@@ -1,46 +1,36 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import "@fontsource/heebo/400.css";
+import "@fontsource/heebo/500.css";
 import "@fontsource/heebo/700.css";
+import "./styles/tokens.css";
+import "./styles/base.css";
+import "./styles/components.css";
+import { SettingsProvider } from "./settings-context";
+import { Layout } from "./components/Layout";
+import { SettingsPage } from "./pages/SettingsPage";
+import { Placeholder } from "./pages/Placeholder";
 
-interface Health {
-  ok: boolean;
-  schemaVersion: number;
-  nextReceiptNumber: number | null;
-}
-
-// Temporary setup page: proves the RTL page, bundled Hebrew font and API proxy work.
-// Replaced by the real UI shell in build step 1.
-function SetupCheck() {
-  const [health, setHealth] = useState<Health | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    fetch("/api/health")
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then(setHealth)
-      .catch((e: Error) => setError(e.message));
-  }, []);
-
-  return (
-    <main style={{ fontFamily: "Heebo, sans-serif", padding: 32, lineHeight: 1.6 }}>
-      <h1>קבלות — בדיקת התקנה</h1>
-      {error && <p>שגיאה בחיבור לשרת: {error}</p>}
-      {health && (
-        <ul>
-          <li>שרת: {health.ok ? "תקין" : "לא תקין"}</li>
-          <li>גרסת סכמה: {health.schemaVersion}</li>
-          <li>
-            מספר הקבלה הבא: <bdi>{health.nextReceiptNumber}</bdi>
-          </li>
-        </ul>
-      )}
-    </main>
-  );
-}
+const router = createBrowserRouter([
+  {
+    element: <Layout />,
+    children: [
+      { path: "/", element: <Placeholder title="לוח בקרה" step={9} /> },
+      { path: "/receipts", element: <Placeholder title="קבלות" step={6} /> },
+      { path: "/receipts/new", element: <Placeholder title="קבלה חדשה" step={5} /> },
+      { path: "/customers", element: <Placeholder title="לקוחות" step={2} /> },
+      { path: "/hours", element: <Placeholder title="שעות עבודה" step={3} /> },
+      { path: "/settings", element: <SettingsPage /> },
+      { path: "*", element: <Placeholder title="העמוד לא נמצא" step={0} /> },
+    ],
+  },
+]);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <SetupCheck />
+    <SettingsProvider>
+      <RouterProvider router={router} />
+    </SettingsProvider>
   </StrictMode>,
 );

@@ -4,13 +4,14 @@ import fastifyStatic from "@fastify/static";
 import { loadConfig } from "./config.js";
 import { initDatabase } from "./db/init.js";
 import { buildApp } from "./app.js";
+import { LocalFileStore } from "./storage/file-store.js";
 
 const config = loadConfig();
 const { db, applied, backup } = initDatabase(config);
 if (applied.length) console.log(`Applied migrations: ${applied.join(", ")}`);
 if (backup) console.log(`Daily backup: ${backup}`);
 
-const app = buildApp({ db });
+const app = buildApp({ db, files: new LocalFileStore(config.dataDir) });
 
 // In production the server also serves the built UI; in development Vite does (with /api proxied here).
 const webDist = path.join(config.projectRoot, "web", "dist");

@@ -1,24 +1,39 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import type { DB } from "./db/connection.js";
+import type { FileStore } from "./storage/file-store.js";
 import { currentVersion } from "./db/migrate.js";
+import { DomainError, translateDbError } from "./domain/errors.js";
+import { getNextReceiptNumber } from "./domain/settings.js";
+import { settingsRoutes } from "./routes/settings.js";
 
 export interface AppDeps {
   db: DB;
+  files: FileStore;
 }
 
-export function buildApp({ db }: AppDeps): FastifyInstance {
+export function buildApp({ db, files }: AppDeps): FastifyInstance {
   const app = Fastify({ logger: false });
 
-  app.get("/api/health", async () => {
-    const counter = db.prepare("SELECT next_number FROM receipt_counters WHERE series = 'main'").get() as
-      | { next_number: number }
-      | undefined;
-    return {
-      ok: true,
-      schemaVersion: currentVersion(db),
-      nextReceiptNumber: counter?.next_number ?? null,
-    };
+  app.setErrorHandler((err, _req, reply) => {
+    const domain = err instanceof DomainError ? err : translateDbError(err);
+    if (domain) {
+      return reply.code(domain.status).send({ error: domain.code, message: domain.message, fields: domain.fields });
+    }
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status && status < 500) {
+      return reply.code(status).send({ error: "bad_request", message: "הבקשה אינה תקינה." });
+    }
+    console.error(err);
+    return reply.code(500).send({ error: "internal", message: "שגיאה לא צפויה. הנתונים לא שונו." });
   });
+
+  app.get("/api/health", async () => ({
+    ok: true,
+    schemaVersion: currentVersion(db),
+    nextReceiptNumber: getNextReceiptNumber(db),
+  }));
+
+  settingsRoutes(app, { db, files });
 
   return app;
 }

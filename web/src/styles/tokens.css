@@ -1,0 +1,57 @@
+/* Design tokens. Neutral surfaces, one accent (blue) for actions and focus, borders over shadows.
+   Semantic red/green are used only for error/success states, never decoration. */
+:root {
+  /* Color */
+  --bg: #ffffff;
+  --surface: #f7f7f8;
+  --surface-muted: #efeff1;
+  --text: #0c0c0c;
+  --text-2: #262626;
+  --text-muted: #666666;
+  --border: #d9d9d9;
+  --border-strong: #848489;
+  --divider: #efeff1;
+  --accent: #1b5fe0;
+  --accent-hover: #154ab0;
+  --accent-soft: #eaf0fe;
+  --danger: #b42318;
+  --danger-soft: #fef3f2;
+  --success: #067647;
+  --success-soft: #ecfdf3;
+
+  /* Type */
+  --font: "Heebo", "Segoe UI", system-ui, sans-serif;
+  --fs-12: 0.75rem;
+  --fs-13: 0.8125rem;
+  --fs-14: 0.875rem;
+  --fs-16: 1rem;
+  --fs-20: 1.25rem;
+  --fs-24: 1.5rem;
+  --fs-32: 2rem;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-bold: 700;
+
+  /* Space (8px scale) */
+  --s-4: 4px;
+  --s-8: 8px;
+  --s-12: 12px;
+  --s-16: 16px;
+  --s-24: 24px;
+  --s-32: 32px;
+  --s-48: 48px;
+  --s-64: 64px;
+
+  /* Shape */
+  --r-10: 10px;
+  --r-14: 14px;
+  --r-pill: 999px;
+  --hairline: 1px solid var(--border);
+
+  /* Motion */
+  --t-fast: 140ms ease-out;
+
+  /* Layout */
+  --sidebar-w: 232px;
+  --content-max: 960px;
+}
