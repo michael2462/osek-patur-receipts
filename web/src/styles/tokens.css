@@ -18,6 +18,8 @@
   --danger-soft: #fef3f2;
   --success: #067647;
   --success-soft: #ecfdf3;
+  --warning: #93370d;
+  --warning-soft: #fffaeb;
 
   /* Type */
   --font: "Heebo", "Segoe UI", system-ui, sans-serif;

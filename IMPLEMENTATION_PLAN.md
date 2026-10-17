@@ -62,11 +62,11 @@ These rules are enforced **in the database** with constraints and triggers, so a
 | I8 | A double-click or retry never issues twice | `issue_token` (client UUID) is `UNIQUE`. A replay returns the existing receipt |
 | I9 | Files are never silently overwritten | Archive files are written with exclusive-create (`wx`), then marked read-only. The path contains the unique number. The sha256 is stored and checked on every download |
 | I10 | Issuing is all-or-nothing | 1. Render the PDF to `tmp/` with the peeked number.<br>2. In one `BEGIN IMMEDIATE` transaction: re-check the number, insert the row (the trigger bumps the counter), and exclusive-link the file into the archive.<br>3. Commit. Any failure rolls back and deletes the temp file, so no number is consumed. A process-level mutex serialises issues |
-| I11 | Issued documents never change when the logo, settings, customers, template or app version change | The final PDF is generated **once**, at issue, and kept permanently; its path and sha256 live on the receipt row. Every "Download PDF" returns **that exact file**, and an issued receipt is never re-rendered. Business and customer details are also snapshotted into the row for records and search |
+| I11 | Issued documents never change when the logo, settings, customers, template or app version change | The final PDF is generated **once**, at issue, and kept permanently; its path and sha256 live on the receipt row. Every "Download PDF" returns **that exact file**, and an issued receipt is never re-rendered. Business details are also snapshotted into the row (`business_snapshot`), and so are the customer's identity fields (`customer_snapshot`: name, ID, address, email, phone). A trigger rejects a receipt without a customer snapshot whose name matches the printed name. Editing a customer later never touches either |
 | I12 | Hours are billed at most once | A `receipt_work_entries` link stores a snapshot of minutes, rate and amount. A trigger blocks linking an entry that is already on a non-cancelled receipt, and blocks editing or deleting billed entries |
-| I13 | Customers with documents are never deleted | `ON DELETE RESTRICT`. They can be archived instead |
+| I13 | Customers with documents or hours are never deleted | `ON DELETE RESTRICT`, plus a `BEFORE DELETE` trigger with a clear message. They can be archived instead (hidden from pickers, kept in history). A customer nothing refers to may be hard-deleted after confirmation |
 | I14 | Business date rules hold for app receipts | Payment date ≤ issue date, except a post-dated cheque. Issue date is not in the future and not before the last issued receipt. Checked in the domain layer, with the ordering rule also enforced by a trigger |
-| I15 | Every state change is auditable | An append-only `audit_events` table (issued, downloaded, cancelled, duplicate_reviewed, settings_changed, counter_changed) |
+| I15 | Every state change is auditable | An append-only `audit_events` table (issued, downloaded, cancelled, duplicate_reviewed, settings_changed, counter_changed; customers: created, updated (changed field names only), archived, restored, deleted) |
 | I16 | Data survives mistakes | `VACUUM INTO data/backups/app-YYYY-MM-DD.db` on startup (daily), plus before every migration |
 
 Money is stored as integer agorot. Hours are stored as integer minutes (so 169.5 h is exact). An hours line amount is `round(minutes × rate / 60)`; for example, 32 h × ₪60 = ₪1,920.00.
@@ -88,7 +88,9 @@ Money is stored as integer agorot. Hours are stored as integer minutes (so 169.5
   | Other | פרטים (free text) |
   | Cash | none |
 
-- **Customer ID/company number:** stored, not printed. A print toggle may come later.
+- **Customer ID/company number:** optional free text (foreign and non-standard identifiers allowed). Exactly 9 digits that fail the Israeli check digit show a warning; saving is never blocked. Stored, not printed. A print toggle may come later; it would read the receipt's snapshot, never the current customer row.
+- **Customers:** only the name is required. Same/similar names (after normalising niqqud, final letters, quotes and בע"מ) show a warning; customers are never merged or blocked automatically.
+- **Hourly rate:** the customer's rate is only a default. Each work entry stores its own rate when it's logged, so changing the default never changes past entries.
 - **Issued PDF:** generated once and stored permanently. "Download PDF" always returns that exact file (I11).
   - A "נאמן למקור" copy is **not** built now. It may be added later as a derived copy of the immutable original.
 - **Hours:** one entry = one work day (max 24 h). Larger amounts come from selecting several daily entries.

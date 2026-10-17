@@ -5,6 +5,7 @@ import { currentVersion } from "./db/migrate.js";
 import { DomainError, translateDbError } from "./domain/errors.js";
 import { getNextReceiptNumber } from "./domain/settings.js";
 import { settingsRoutes } from "./routes/settings.js";
+import { customerRoutes } from "./routes/customers.js";
 
 export interface AppDeps {
   db: DB;
@@ -34,6 +35,7 @@ export function buildApp({ db, files }: AppDeps): FastifyInstance {
   }));
 
   settingsRoutes(app, { db, files });
+  customerRoutes(app, { db });
 
   return app;
 }

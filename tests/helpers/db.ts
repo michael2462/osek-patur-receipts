@@ -36,6 +36,8 @@ interface ReceiptOverrides {
   branch?: string | null;
   account_number?: string | null;
   payment_reference?: string | null;
+  customer_name?: string;
+  customer_snapshot?: string | null;
 }
 
 /** Inserts a receipt row directly (bypassing the domain layer) to exercise DB-level rules. */
@@ -52,7 +54,9 @@ export function insertReceipt(db: DB, customerId: number, o: ReceiptOverrides = 
     issue_date: o.issue_date ?? "2026-10-17",
     issued_at: isApp ? ts : null,
     customer_id: customerId,
-    customer_name: "לקוח לדוגמה",
+    customer_name: o.customer_name ?? "לקוח לדוגמה",
+    customer_snapshot:
+      o.customer_snapshot !== undefined ? o.customer_snapshot : JSON.stringify({ name: o.customer_name ?? "לקוח לדוגמה" }),
     business_snapshot: JSON.stringify({ name: "עסק לדוגמה" }),
     payment_method: o.payment_method ?? "bank_transfer",
     bank_code: o.bank_code ?? null,
@@ -68,10 +72,10 @@ export function insertReceipt(db: DB, customerId: number, o: ReceiptOverrides = 
   const r = db
     .prepare(
       `INSERT INTO receipts (series, number, source_system, issue_token, template_version, issue_date, issued_at,
-         customer_id, customer_name, business_snapshot, payment_method, bank_code, branch, account_number, payment_reference, payment_date, amount_agorot,
+         customer_id, customer_name, customer_snapshot, business_snapshot, payment_method, bank_code, branch, account_number, payment_reference, payment_date, amount_agorot,
          pdf_path, pdf_sha256, created_at)
        VALUES (@series, @number, @source_system, @issue_token, @template_version, @issue_date, @issued_at,
-         @customer_id, @customer_name, @business_snapshot, @payment_method, @bank_code, @branch, @account_number, @payment_reference, @payment_date, @amount_agorot,
+         @customer_id, @customer_name, @customer_snapshot, @business_snapshot, @payment_method, @bank_code, @branch, @account_number, @payment_reference, @payment_date, @amount_agorot,
          @pdf_path, @pdf_sha256, @created_at)`,
     )
     .run(row);

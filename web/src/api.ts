@@ -1,4 +1,12 @@
-import type { ApiError, Settings, SettingsInput } from "../../shared/api-types";
+import type {
+  ApiError,
+  Customer,
+  CustomerInput,
+  CustomerMatch,
+  CustomerStatusFilter,
+  Settings,
+  SettingsInput,
+} from "../../shared/api-types";
 
 export class ApiFailure extends Error {
   constructor(
@@ -25,6 +33,7 @@ async function request<T>(method: string, url: string, body?: unknown, contentTy
     throw new ApiFailure(0, { error: "network", message: "אין חיבור לשרת המקומי. האם האפליקציה פועלת?" });
   }
   const data = await res.json().catch(() => null);
+  if (res.status === 204) return undefined as T;
   if (!res.ok) {
     throw new ApiFailure(res.status, data ?? { error: "http", message: `שגיאה (${res.status})` });
   }
@@ -38,6 +47,20 @@ export const api = {
     request<Settings>("PUT", "/api/settings/receipt-counter", { nextNumber }),
   uploadAsset: (kind: "logo" | "signature", file: File) => request<Settings>("PUT", `/api/settings/${kind}`, file),
   clearAsset: (kind: "logo" | "signature") => request<Settings>("DELETE", `/api/settings/${kind}`),
+
+  listCustomers: (status: CustomerStatusFilter = "active") =>
+    request<Customer[]>("GET", `/api/customers?status=${status}`),
+  getCustomer: (id: number) => request<Customer>("GET", `/api/customers/${id}`),
+  createCustomer: (input: CustomerInput) => request<Customer>("POST", "/api/customers", input),
+  updateCustomer: (id: number, input: CustomerInput) => request<Customer>("PUT", `/api/customers/${id}`, input),
+  archiveCustomer: (id: number) => request<Customer>("POST", `/api/customers/${id}/archive`),
+  restoreCustomer: (id: number) => request<Customer>("POST", `/api/customers/${id}/restore`),
+  deleteCustomer: (id: number) => request<void>("DELETE", `/api/customers/${id}`),
+  similarCustomers: (name: string, excludeId?: number) =>
+    request<CustomerMatch[]>(
+      "GET",
+      `/api/customers/similar?name=${encodeURIComponent(name)}${excludeId ? `&excludeId=${excludeId}` : ""}`,
+    ),
 };
 
 export const assetUrl = (sha: string) => `/api/assets/${sha}`;

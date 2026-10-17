@@ -244,7 +244,33 @@ describe("work hours billing (I12)", () => {
 describe("customers and audit (I13, I15)", () => {
   it("cannot delete a customer that has receipts", () => {
     insertReceipt(db, customer);
-    expect(() => db.prepare("DELETE FROM customers WHERE id = ?").run(customer)).toThrow(/FOREIGN KEY/);
+    expect(() => db.prepare("DELETE FROM customers WHERE id = ?").run(customer)).toThrow(/archive instead/);
+  });
+
+  it("cannot delete a customer that has work entries", () => {
+    addWorkEntry(db, customer);
+    expect(() => db.prepare("DELETE FROM customers WHERE id = ?").run(customer)).toThrow(/archive instead/);
+  });
+
+  it("requires a customer snapshot whose name matches the printed name", () => {
+    expect(() => insertReceipt(db, customer, { customer_snapshot: null })).toThrow(/customer snapshot/);
+    expect(() => insertReceipt(db, customer, { customer_snapshot: "[]" })).toThrow(/customer snapshot/);
+    expect(() => insertReceipt(db, customer, { customer_snapshot: JSON.stringify({ name: "שם אחר" }) })).toThrow(
+      /customer snapshot/,
+    );
+    expect(nextNumber(db)).toBe(800005);
+  });
+
+  it("keeps the receipt's customer snapshot when the customer is edited later", () => {
+    const snapshot = JSON.stringify({ name: "לקוח לדוגמה", taxId: "000000018", address: "רחוב א 1", email: null, phone: null });
+    const r = insertReceipt(db, customer, { customer_snapshot: snapshot });
+    db.prepare("UPDATE customers SET name = 'שם חדש', tax_id = NULL, address = 'כתובת חדשה' WHERE id = ?").run(customer);
+    const row = db.prepare("SELECT customer_name, customer_snapshot FROM receipts WHERE id = ?").get(r) as {
+      customer_name: string;
+      customer_snapshot: string;
+    };
+    expect(row.customer_name).toBe("לקוח לדוגמה");
+    expect(row.customer_snapshot).toBe(snapshot);
   });
 
   it("can delete a customer with no documents", () => {
