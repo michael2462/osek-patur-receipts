@@ -1,0 +1,141 @@
+# Implementation plan — personal receipts app (עוסק פטור)
+
+Inputs:
+- the YeshInvoice research
+- `receipt-analysis.md` (decisions D1–D6)
+- `receipt-template-spec.md`
+- `receipt-data-model.md`
+- `receipt-field-matrix.csv`
+
+Priorities, in order: reliability → simplicity → correct Hebrew RTL → receipt generation → easy monthly workflow.
+
+---
+
+## 1. Architecture
+
+```
+Browser (React SPA, RTL)  ──HTTP/JSON──▶  Local server (Node + Fastify)
+                                            ├── domain/   business rules (issue, cancel, hours, totals)
+                                            ├── db/       SQLite (better-sqlite3) + migrations + triggers
+                                            ├── pdf/      HTML template → PDF via installed Chrome/Edge
+                                            └── storage/  file store (archive, assets) behind an interface
+                                          data/ (outside git)
+                                            ├── app.db
+                                            ├── archive/YYYY/MM/…pdf   (by payment date, D2)
+                                            ├── assets/<sha256>.png    (logo, signature; never overwritten)
+                                            ├── backups/
+                                            └── tmp/
+```
+
+| Area | Choice | Why |
+|---|---|---|
+| Runtime | Node 24 + TypeScript (run with `tsx`) | Already installed. One language for server and UI |
+| Server | Fastify on `127.0.0.1` only | Small and typed. No auth needed while local-only |
+| Database | SQLite via `better-sqlite3` (WAL, foreign keys, `STRICT` tables) | Mature and synchronous, so transactions are simple. `node:sqlite` is still experimental in Node 24 |
+| UI | React + Vite + react-router, plain CSS tokens | Lightweight. No component framework to fight RTL |
+| Fonts | Heebo, bundled locally (`@fontsource`) | Hebrew glyphs, works offline. The same font is embedded in the PDF |
+| PDF | `puppeteer-core` driving the installed Chrome or Edge, HTML/CSS → A4 PDF | Chromium shapes Hebrew and bidi correctly and writes a logical-order text layer. pdfkit/pdf-lib cannot do bidi reliably |
+| Validation | `zod`, shared by the API and forms | — |
+| Tests | `vitest`. DB-level integrity tests, plus API flow tests via `fastify.inject` | — |
+
+### Ready for the cloud later, not built now
+
+- DB access goes through one module. The domain code never touches files directly; it uses a `FileStore` interface (local disk now; S3/R2 later).
+- Config comes from environment variables (`DATA_DIR`, `PORT`, `CHROME_PATH`).
+- Adding auth means adding one Fastify hook. The PDF renderer runs in any container that has Chromium.
+
+---
+
+## 2. Data integrity rules (designed before any issuing code)
+
+These rules are enforced **in the database** with constraints and triggers, so a bug in the app layer cannot break them. The app layer adds friendlier checks on top.
+
+| # | Rule | Enforcement |
+|---|---|---|
+| I1 | A receipt number is never reused, and two receipts never share a number | `UNIQUE(series, number)` |
+| I2 | App numbers are strictly sequential, starting at 800005 (D1) | `receipt_counters` row. A `BEFORE INSERT` trigger requires `number = next_number`. An `AFTER INSERT` trigger increments it in the same transaction |
+| I3 | The counter never goes down, and never at or below an existing number | `BEFORE UPDATE` trigger on `receipt_counters`. Settings may only move it forward |
+| I4 | Issued receipts are never edited | `BEFORE UPDATE ON receipts` → `RAISE(ABORT)` (all columns, no exceptions) |
+| I5 | Issued receipts are never deleted | `BEFORE DELETE ON receipts` → `RAISE(ABORT)` |
+| I6 | Cancellation never modifies the original | A separate append-only `cancellations` row (one per receipt, `UNIQUE(receipt_id)`) with its own PDF. "Status" is derived, not stored |
+| I7 | Duplicate flags (D4) don't touch receipts | An append-only `duplicate_reviews` table. The latest row wins |
+| I8 | A double-click or retry never issues twice | `issue_token` (client UUID) is `UNIQUE`. A replay returns the existing receipt |
+| I9 | Files are never silently overwritten | Archive files are written with exclusive-create (`wx`), then marked read-only. The path contains the unique number. The sha256 is stored and checked on every download |
+| I10 | Issuing is all-or-nothing | 1. Render the PDF to `tmp/` with the peeked number.<br>2. In one `BEGIN IMMEDIATE` transaction: re-check the number, insert the row (the trigger bumps the counter), and exclusive-link the file into the archive.<br>3. Commit. Any failure rolls back and deletes the temp file, so no number is consumed. A process-level mutex serialises issues |
+| I11 | Issued documents never change when the logo, settings, customers, template or app version change | The final PDF is generated **once**, at issue, and kept permanently; its path and sha256 live on the receipt row. Every "Download PDF" returns **that exact file**, and an issued receipt is never re-rendered. Business and customer details are also snapshotted into the row for records and search |
+| I12 | Hours are billed at most once | A `receipt_work_entries` link stores a snapshot of minutes, rate and amount. A trigger blocks linking an entry that is already on a non-cancelled receipt, and blocks editing or deleting billed entries |
+| I13 | Customers with documents are never deleted | `ON DELETE RESTRICT`. They can be archived instead |
+| I14 | Business date rules hold for app receipts | Payment date ≤ issue date, except a post-dated cheque. Issue date is not in the future and not before the last issued receipt. Checked in the domain layer, with the ordering rule also enforced by a trigger |
+| I15 | Every state change is auditable | An append-only `audit_events` table (issued, downloaded, cancelled, duplicate_reviewed, settings_changed, counter_changed) |
+| I16 | Data survives mistakes | `VACUUM INTO data/backups/app-YYYY-MM-DD.db` on startup (daily), plus before every migration |
+
+Money is stored as integer agorot. Hours are stored as integer minutes (so 169.5 h is exact). An hours line amount is `round(minutes × rate / 60)`; for example, 32 h × ₪60 = ₪1,920.00.
+
+---
+
+## 3. Product decisions (confirmed)
+
+- **Description vs note:**
+  - The **description** prints on the receipt in the "הערות:" row.
+  - The **internal note** is private and never appears on the PDF.
+- **Payment methods:** העברה בנקאית (default), צ'ק, מזומן, ביט, פייבוקס, כרטיס אשראי, אחר. Fields are **conditional** on the method; the definitions are in `shared/payment-methods.ts`, and the DB enforces them.
+
+  | Method | Fields (all optional) |
+  |---|---|
+  | Bank transfer | בנק, סניף, חשבון, אסמכתא |
+  | Cheque | בנק, סניף, חשבון, מספר צ'ק |
+  | Bit / PayBox / Credit card | אסמכתא |
+  | Other | פרטים (free text) |
+  | Cash | none |
+
+- **Customer ID/company number:** stored, not printed. A print toggle may come later.
+- **Issued PDF:** generated once and stored permanently. "Download PDF" always returns that exact file (I11).
+  - A "נאמן למקור" copy is **not** built now. It may be added later as a derived copy of the immutable original.
+- **Hours:** one entry = one work day (max 24 h). Larger amounts come from selecting several daily entries.
+- **Personal data stays out of git.** Business details start empty and are filled in on the Settings page. Research documents, receipt examples, `data/` and `.env` are git-ignored.
+- **Historical receipts:** past receipts are imported read-only, with the possible-duplicate flag (D4), so the dashboard and archive start with real history.
+
+---
+
+## 4. Build order
+
+Each step ends with tests or a manual check before the next one starts.
+
+| Step | Scope | Done when |
+|---|---|---|
+| 0 | **Setup + schema** (this step): project scaffold, migrations, integrity triggers, seed settings and counter 800005 | `npm test` proves I1–I8, I12 and I13 at the DB level; `npm run dev` serves a page and `/api/health` |
+| 1 | UI shell: RTL layout, navigation, design tokens, fonts, Settings page (business details, logo, counter forward-only) | Settings save and reload. Hebrew renders RTL |
+| 2 | Customers: list, create, edit, archive, detail page | CRUD tests pass. A customer with documents can't be deleted |
+| 3 | Work hours: entries, month and customer filters, monthly totals | Totals are exact in minutes and agorot |
+| 4 | Receipt PDF template + preview (draft, number 000000, watermark) | The PDF matches the spec. Hebrew text copies out in logical order (pdftotext check). A4 |
+| 5 | **Issue flow**: form → preview → issue → archive file | Flow tests: sequential numbers, idempotent replay, no number consumed on failure, file read-only, sha verified |
+| 6 | Receipts archive: Year → Month by payment date, search, columns, download of the stored original | The downloaded bytes match the stored sha256 |
+| 7 | **Create receipt from hours**: select entries → prefilled form → issue links the hours | Hours lock after issue and unlock if the receipt is cancelled |
+| 8 | Cancellation: linked record + "מבוטל" PDF | The original row and file are byte-identical afterwards. Totals exclude it |
+| 9 | Dashboard: month/year income, hours this month, recent receipts, monthly chart, "New receipt" | Totals follow D2 and D4 |
+| 10 | Import historical receipts + duplicate review UI | All past receipts imported. The flagged pair counts once in totals |
+| 11 | Hardening: backups, startup checks (Chrome found, data dir writable), end-to-end flow test | — |
+
+---
+
+## 5. Project layout
+
+```
+receipt-app/
+  IMPLEMENTATION_PLAN.md, receipt-*.md, receipt-field-matrix.csv   (specs, unchanged)
+  receipts/, receipt-candidates/                                   (source PDFs, never modified)
+  package.json, tsconfig.json, vite.config.ts
+  server/
+    index.ts            start the server (and serve web/dist in production)
+    app.ts              build the Fastify instance (used by tests)
+    config.ts
+    db/                 connection.ts, migrate.ts, migrations/001_init.sql
+    domain/             money.ts, dates.ts, issue.ts, …
+    pdf/                template + renderer
+    storage/            FileStore interface + local implementation
+    routes/
+  shared/               types and formatters used by server and web
+  web/                  index.html, src/ (pages, components, styles)
+  tests/
+  data/                 runtime data (gitignored)
+```

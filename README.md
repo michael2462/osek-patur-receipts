@@ -1,0 +1,31 @@
+# Receipt app (local)
+
+A personal receipts, customers and work-hours app for an Israeli עוסק פטור. It runs on this computer only.
+
+The specs are in `receipt-*.md`, and the build plan and integrity rules are in `IMPLEMENTATION_PLAN.md`.
+
+## Run
+
+```bash
+npm install
+npm run dev        # UI at http://127.0.0.1:5173 (API on 127.0.0.1:4317)
+npm test           # integrity and flow tests
+npm run typecheck
+```
+
+Production-style run: `npm run build && npm start`, then open http://127.0.0.1:4317.
+
+## Data
+
+Everything lives in `data/`, which is never committed:
+
+| Path | Contents |
+|---|---|
+| `app.db` | SQLite database |
+| `archive/YYYY/MM/` | Issued PDFs, filed by payment month |
+| `assets/` | Logo and signature, stored by content hash |
+| `backups/` | A daily snapshot, plus one before each migration |
+
+Set `DATA_DIR` to move it elsewhere. **Back up the whole `data/` folder.**
+
+Issued receipts can't be edited or deleted. The database itself enforces this (see `server/db/migrations/001_init.sql`).
