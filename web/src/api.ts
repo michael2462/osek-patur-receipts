@@ -1,11 +1,16 @@
 import type {
   ApiError,
+  BillingStatusFilter,
   Customer,
   CustomerInput,
   CustomerMatch,
   CustomerStatusFilter,
   Settings,
   SettingsInput,
+  SameDayInfo,
+  WorkEntriesResponse,
+  WorkEntry,
+  WorkEntryInput,
 } from "../../shared/api-types";
 
 export class ApiFailure extends Error {
@@ -60,6 +65,22 @@ export const api = {
     request<CustomerMatch[]>(
       "GET",
       `/api/customers/similar?name=${encodeURIComponent(name)}${excludeId ? `&excludeId=${excludeId}` : ""}`,
+    ),
+
+  listWorkEntries: (f: { month?: string; customerId?: number; status?: BillingStatusFilter }) => {
+    const q = new URLSearchParams();
+    if (f.month) q.set("month", f.month);
+    if (f.customerId) q.set("customerId", String(f.customerId));
+    if (f.status) q.set("status", f.status);
+    return request<WorkEntriesResponse>("GET", `/api/work-entries?${q}`);
+  },
+  createWorkEntry: (input: WorkEntryInput) => request<WorkEntry>("POST", "/api/work-entries", input),
+  updateWorkEntry: (id: number, input: WorkEntryInput) => request<WorkEntry>("PUT", `/api/work-entries/${id}`, input),
+  deleteWorkEntry: (id: number) => request<void>("DELETE", `/api/work-entries/${id}`),
+  sameDay: (customerId: number, date: string, excludeId?: number) =>
+    request<SameDayInfo>(
+      "GET",
+      `/api/work-entries/same-day?customerId=${customerId}&date=${date}${excludeId ? `&excludeId=${excludeId}` : ""}`,
     ),
 };
 

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { testApp, VALID_SETTINGS, TINY_PNG } from "./helpers/app.js";
 import { isValidIsraeliId, isValidPhone } from "../shared/validation.js";
-import { formatMoney, parseMoney, formatDate, todayInIsrael, formatMinutes } from "../shared/format.js";
+import { formatMoney, parseMoney, formatDate, todayInIsrael } from "../shared/format.js";
 
 let t: ReturnType<typeof testApp>;
 beforeEach(() => {
@@ -111,7 +111,7 @@ describe("shared helpers", () => {
     expect(isValidPhone("12")).toBe(false);
   });
 
-  it("formats money, dates and minutes", () => {
+  it("formats money and dates", () => {
     expect(formatMoney(192000)).toBe("₪ 1,920.00");
     expect(formatMoney(341250)).toBe("₪ 3,412.50");
     expect(parseMoney("1,920.5")).toBe(192050);
@@ -119,7 +119,6 @@ describe("shared helpers", () => {
     expect(parseMoney("12.345")).toBeNull();
     expect(parseMoney("-5")).toBeNull();
     expect(formatDate("2026-10-14")).toBe("14/10/2026");
-    expect(formatMinutes(450)).toBe("7:30");
     // 22:30 UTC on 16 Oct is already 17 Oct in Israel.
     expect(todayInIsrael(new Date("2026-10-16T22:30:00Z"))).toBe("2026-10-17");
   });

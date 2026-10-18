@@ -25,10 +25,3 @@ export function formatDate(iso: string): string {
 export function todayInIsrael(now = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem" }).format(now);
 }
-
-/** 480 minutes → "8:00"; 450 → "7:30". */
-export function formatMinutes(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${h}:${String(m).padStart(2, "0")}`;
-}

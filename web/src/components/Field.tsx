@@ -1,4 +1,4 @@
-import { useId, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
+import { useId, type InputHTMLAttributes, type ReactNode, type Ref, type TextareaHTMLAttributes } from "react";
 
 interface FieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "id"> {
   label: string;
@@ -9,6 +9,7 @@ interface FieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "id"> {
   warning?: string | null;
   /** Typed left-to-right (emails, phones, numbers) while staying aligned to the RTL start edge. */
   ltr?: boolean;
+  ref?: Ref<HTMLInputElement>;
 }
 
 export function Field({ label, required, hint, error, warning, ltr, className, ...input }: FieldProps) {

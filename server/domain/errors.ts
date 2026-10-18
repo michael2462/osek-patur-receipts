@@ -16,7 +16,9 @@ const TRIGGER_MESSAGES: [RegExp, string][] = [
   [/receipt counter must be above every existing number/, "המספר חייב להיות גדול מכל מספר קבלה קיים."],
   [/issued receipts are immutable/, "קבלה שהופקה אינה ניתנת לעריכה."],
   [/issued receipts cannot be deleted/, "קבלה שהופקה אינה ניתנת למחיקה."],
-  [/archive instead/, "ללקוח יש קבלות או שעות עבודה, ולכן אי אפשר למחוק אותו. אפשר להעביר אותו לארכיון."],
+  [/customer is archived/, "הלקוח בארכיון. יש להחזיר אותו מהארכיון כדי לרשום לו שעות."],
+  [/work entry is billed on an issued receipt/, "הרישום כלול בקבלה שהופקה ולכן נעול."],
+  [/work entry has been billed/, "הרישום הופיע בקבלה ולכן אי אפשר למחוק אותו."],
   [/archive instead/, "ללקוח יש קבלות או שעות עבודה, ולכן אי אפשר למחוק אותו. אפשר להעביר אותו לארכיון."],
 ];
 

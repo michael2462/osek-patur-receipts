@@ -94,6 +94,12 @@ Money is stored as integer agorot. Hours are stored as integer minutes (so 169.5
 - **Issued PDF:** generated once and stored permanently. "Download PDF" always returns that exact file (I11).
   - A "נאמן למקור" copy is **not** built now. It may be added later as a derived copy of the immutable original.
 - **Hours:** one entry = one work day (max 24 h). Larger amounts come from selecting several daily entries.
+  - Stored as integer minutes; typed as hours ("8", "7.5", "7:30"). Decimal input must be a whole minute (steps of 0.05 h); other values are typed as H:MM. Always displayed as H:MM (20 min → 0:20, 210 min → 3:30).
+  - Several entries for the same customer and day are allowed (separate sessions); the form shows a note, never a block, and never merges.
+  - The entry's rate is a copy, prefilled from the customer's default and editable per entry. Line amount = round half-up(minutes × rate / 60) in agorot; totals are sums of line amounts.
+  - New entries need an active customer (domain + trigger). An archived customer's existing entries stay visible and correctable.
+  - Unbilled entries can be edited or deleted (with confirmation). Billed entries are locked. Cancelling the receipt makes them editable again, but an entry that was ever on a receipt is kept for the record and can't be deleted.
+  - Work dates can't be in the future.
 - **Personal data stays out of git.** Business details start empty and are filled in on the Settings page. Research documents, receipt examples, `data/` and `.env` are git-ignored.
 - **Historical receipts:** past receipts are imported read-only, with the possible-duplicate flag (D4), so the dashboard and archive start with real history.
 

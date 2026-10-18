@@ -13,6 +13,7 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { Placeholder } from "./pages/Placeholder";
 import { CustomersPage } from "./pages/CustomersPage";
 import { CustomerPage } from "./pages/CustomerPage";
+import { HoursPage } from "./pages/HoursPage";
 
 const router = createBrowserRouter([
   {
@@ -23,7 +24,7 @@ const router = createBrowserRouter([
       { path: "/receipts/new", element: <Placeholder title="קבלה חדשה" step={5} /> },
       { path: "/customers", element: <CustomersPage /> },
       { path: "/customers/:id", element: <CustomerPage /> },
-      { path: "/hours", element: <Placeholder title="שעות עבודה" step={3} /> },
+      { path: "/hours", element: <HoursPage /> },
       { path: "/settings", element: <SettingsPage /> },
       { path: "*", element: <Placeholder title="העמוד לא נמצא" step={0} /> },
     ],

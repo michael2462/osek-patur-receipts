@@ -5,6 +5,7 @@ import { formatMoney } from "../../../shared/format";
 import { api, ApiFailure } from "../api";
 import { CustomerForm } from "../components/CustomerForm";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { CustomerHours } from "../components/CustomerHours";
 
 export function CustomerPage() {
   const { id } = useParams();
@@ -141,14 +142,10 @@ export function CustomerPage() {
         </div>
       </section>
 
-      <section className="card">
-        <div className="card-header">
-          <h2>שעות עבודה</h2>
-        </div>
-        <div className="card-body">
-          <div className="empty-state">היסטוריית השעות של הלקוח תוצג כאן אחרי בניית רישום השעות (שלב 3).</div>
-        </div>
-      </section>
+      <CustomerHours
+        customer={customer}
+        onChanged={() => api.getCustomer(customer.id).then(setCustomer).catch(() => undefined)}
+      />
 
       <ConfirmDialog
         open={confirmDelete}

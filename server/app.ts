@@ -6,6 +6,7 @@ import { DomainError, translateDbError } from "./domain/errors.js";
 import { getNextReceiptNumber } from "./domain/settings.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { customerRoutes } from "./routes/customers.js";
+import { workEntryRoutes } from "./routes/work-entries.js";
 
 export interface AppDeps {
   db: DB;
@@ -36,6 +37,7 @@ export function buildApp({ db, files }: AppDeps): FastifyInstance {
 
   settingsRoutes(app, { db, files });
   customerRoutes(app, { db });
+  workEntryRoutes(app, { db });
 
   return app;
 }
