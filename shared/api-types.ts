@@ -51,8 +51,17 @@ export interface Customer {
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Every receipt of the customer, whatever its status (used by the delete guard, I13). */
   receiptCount: number;
   workEntryCount: number;
+  /** Receipts that count in income (receipts_view.counts_in_income = 1; see ArchiveTotals). */
+  countedReceiptCount: number;
+  /** Sum of the receipts that count in income, in agorot. */
+  incomeAgorot: number;
+  /** Cancelled receipts: listed in the history, never counted. */
+  cancelledReceiptCount: number;
+  /** Latest payment date over the receipts that count, 'YYYY-MM-DD'. */
+  lastPaymentDate: string | null;
 }
 
 export interface CustomerInput {
@@ -243,4 +252,89 @@ export interface IntegrityReport {
   quarantined: string[];
   /** Committed receipts whose stored original is missing or no longer matches its hash. */
   problems: { receiptId: number; number: number; path: string; problem: "missing" | "hash_mismatch" }[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Receipts archive (Step 6)
+// ---------------------------------------------------------------------------------------------
+
+/** The latest duplicate review of a receipt (D4); "none" when it was never flagged. */
+export type DuplicateStatus = "none" | "possible" | "confirmed_duplicate" | "confirmed_distinct";
+
+/**
+ * Counts and sums for a group of receipts. Totals rule (D2, D4, I6):
+ * - income counts only receipts with counts_in_income = 1 in receipts_view: not cancelled, and not the
+ *   non-representative record of a possible/confirmed duplicate pair;
+ * - cancelled receipts are listed but never counted;
+ * - duplicates that don't count are listed and reported separately.
+ * receiptCount = countedCount + cancelledCount + duplicateCount.
+ */
+export interface ArchiveTotals {
+  /** Every listed receipt, whatever its status. */
+  receiptCount: number;
+  /** Receipts that count in income. */
+  countedCount: number;
+  /** Sum of the receipts that count in income, in agorot. */
+  incomeAgorot: number;
+  cancelledCount: number;
+  /** Face value of the cancelled receipts (not income). */
+  cancelledAgorot: number;
+  /** Issued receipts left out of income as the second record of a duplicate pair (D4). */
+  duplicateCount: number;
+  duplicateAgorot: number;
+}
+
+export interface ArchiveYear extends ArchiveTotals {
+  year: number;
+}
+
+export interface ArchiveMonth extends ArchiveTotals {
+  /** 1–12, in the archive's selected year. */
+  month: number;
+}
+
+export interface ArchiveReceipt extends ReceiptSummary {
+  sourceSystem: Receipt["sourceSystem"];
+  /** True when the receipt is part of income (see ArchiveTotals). */
+  countsInIncome: boolean;
+  duplicateStatus: DuplicateStatus;
+  duplicateOfId: number | null;
+  cancelledAt: string | null;
+}
+
+/** The query of GET /api/receipts/archive, as the server understood it. */
+export interface ArchiveFilters {
+  /** A payment year, or "all" for every year. Defaults to the current year in Israel. */
+  year: number | "all";
+  /** 1–12 within `year`, or null for the whole year. */
+  month: number | null;
+  /** Free search: receipt number, customer name (printed or current) or amount. */
+  q: string | null;
+  /** Payment-date range, inclusive, 'YYYY-MM-DD'. */
+  from: string | null;
+  to: string | null;
+  customerId: number | null;
+  status: ReceiptStatus | null;
+  method: PaymentMethod | null;
+}
+
+/** What the UI sends; anything left out takes its default. */
+export type ArchiveQuery = Partial<ArchiveFilters>;
+
+/** GET /api/receipts/archive. Everything is grouped by PAYMENT date (D2). */
+export interface ReceiptArchive {
+  filters: ArchiveFilters;
+  /** The current year in Israel (the default). */
+  currentYear: number;
+  /**
+   * Every year that has receipts, plus the current and the selected year, newest first. The figures
+   * apply every filter except the year/month, so they show where matches are.
+   */
+  years: ArchiveYear[];
+  /** The 12 months of the selected year (empty ones included), with every filter except the month. [] for "all". */
+  months: ArchiveMonth[];
+  /** Matching receipts in the selected period, newest payment first. */
+  receipts: ArchiveReceipt[];
+  /** Totals of `receipts`. */
+  totals: ArchiveTotals;
 }

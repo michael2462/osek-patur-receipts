@@ -26,13 +26,31 @@ interface CustomerRow {
   updated_at: string;
   receipt_count: number;
   work_entry_count: number;
+  counted_receipt_count: number | null;
+  income_agorot: number | null;
+  cancelled_receipt_count: number | null;
+  last_payment_date: string | null;
 }
 
+/**
+ * Receipt totals per customer follow the archive's rule (receipt-archive.ts): income is the sum of
+ * receipts with counts_in_income = 1 in receipts_view, so cancelled receipts and the second record of
+ * a duplicate pair (D4) are never counted. receipt_count stays "every receipt" for the delete guard.
+ */
 const SELECT = `
   SELECT c.*,
     (SELECT COUNT(*) FROM receipts r WHERE r.customer_id = c.id) AS receipt_count,
-    (SELECT COUNT(*) FROM work_entries w WHERE w.customer_id = c.id) AS work_entry_count
-  FROM customers c`;
+    (SELECT COUNT(*) FROM work_entries w WHERE w.customer_id = c.id) AS work_entry_count,
+    rt.counted_receipt_count, rt.income_agorot, rt.cancelled_receipt_count, rt.last_payment_date
+  FROM customers c
+  LEFT JOIN (
+    SELECT customer_id,
+      SUM(counts_in_income) AS counted_receipt_count,
+      SUM(CASE WHEN counts_in_income = 1 THEN amount_agorot ELSE 0 END) AS income_agorot,
+      SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled_receipt_count,
+      MAX(CASE WHEN counts_in_income = 1 THEN payment_date END) AS last_payment_date
+    FROM receipts_view GROUP BY customer_id
+  ) rt ON rt.customer_id = c.id`;
 
 const collator = new Intl.Collator("he");
 
@@ -51,6 +69,10 @@ function toCustomer(r: CustomerRow): Customer {
     updatedAt: r.updated_at,
     receiptCount: r.receipt_count,
     workEntryCount: r.work_entry_count,
+    countedReceiptCount: r.counted_receipt_count ?? 0,
+    incomeAgorot: r.income_agorot ?? 0,
+    cancelledReceiptCount: r.cancelled_receipt_count ?? 0,
+    lastPaymentDate: r.last_payment_date,
   };
 }
 
