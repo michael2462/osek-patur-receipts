@@ -8,6 +8,7 @@ import { settingsRoutes } from "./routes/settings.js";
 import { customerRoutes } from "./routes/customers.js";
 import { workEntryRoutes } from "./routes/work-entries.js";
 import { receiptRoutes } from "./routes/receipts.js";
+import { recoverAndVerifyArchive } from "./domain/issue-recovery.js";
 import { loadConfig } from "./config.js";
 import { ChromePdfRenderer, findBrowserExecutable, type PdfRenderer } from "./pdf/renderer.js";
 
@@ -16,11 +17,23 @@ export interface AppDeps {
   files: FileStore;
   /** Defaults to the installed Chrome/Edge (CHROME_PATH overrides); started on first use. */
   pdf?: PdfRenderer;
+  /** Demo mode: reported to the UI, which marks every page DEMO. */
+  demo?: boolean;
 }
 
-export function buildApp({ db, files, pdf = new ChromePdfRenderer(findBrowserExecutable(loadConfig().chromePath)) }: AppDeps): FastifyInstance {
+export function buildApp({
+  db,
+  files,
+  pdf = new ChromePdfRenderer(findBrowserExecutable(loadConfig().chromePath)),
+  demo = false,
+}: AppDeps): FastifyInstance {
   const app = Fastify({ logger: false });
   app.addHook("onClose", () => pdf.close());
+
+  // Before serving anything: move aside files left by an interrupted issue, verify every stored original.
+  const integrity = recoverAndVerifyArchive(db, files);
+  for (const q of integrity.quarantined) console.warn(`Archive file from an interrupted issue moved aside (never issued): ${q}`);
+  for (const p of integrity.problems) console.error(`INTEGRITY: receipt ${p.number} original is ${p.problem}: ${p.path}`);
 
   app.setErrorHandler((err, _req, reply) => {
     const domain = err instanceof DomainError ? err : translateDbError(err);
@@ -37,8 +50,10 @@ export function buildApp({ db, files, pdf = new ChromePdfRenderer(findBrowserExe
 
   app.get("/api/health", async () => ({
     ok: true,
+    demo,
     schemaVersion: currentVersion(db),
     nextReceiptNumber: getNextReceiptNumber(db),
+    integrity,
   }));
 
   settingsRoutes(app, { db, files });

@@ -1,0 +1,539 @@
+/**
+ * Receipt creation and issuing (Step 5). Issuing follows I10:
+ *
+ *   1. Validate, then take the per-database issue lock (one issue at a time).
+ *   2. A known issueToken returns the receipt it already produced (I8): double clicks and retries
+ *      never issue twice.
+ *   3. Render the original PDF with the next number, in memory. A failure here changes nothing.
+ *   4. In one BEGIN IMMEDIATE transaction: re-check the number, insert the row (the DB trigger
+ *      advances the counter), write the archive file with exclusive create + fsync + read-only,
+ *      and read it back to verify its hash. Then commit.
+ *   5. If anything in step 4 fails, the transaction rolls back (no number is used) and the file,
+ *      which no committed row refers to, is deleted.
+ *
+ * A crash between writing the file and committing leaves an archive file with no row. The startup
+ * check (issue-recovery.ts) moves such files to quarantine/, so the number they show can be used
+ * by the next real receipt. A committed row always has its file: the file is written first.
+ */
+import crypto from "node:crypto";
+import { z } from "zod";
+import type { DB } from "../db/connection.js";
+import type { FileStore } from "../storage/file-store.js";
+import type { PdfRenderer } from "../pdf/renderer.js";
+import type {
+  BusinessSnapshot,
+  CustomerSnapshot,
+  IssueResult,
+  LastPayment,
+  Receipt,
+  ReceiptCheck,
+  ReceiptSummary,
+} from "../../shared/api-types.js";
+import { formatDate, formatMoney, todayInIsrael } from "../../shared/format.js";
+import { PAYMENT_METHODS, allowedFields, type PaymentMethod } from "../../shared/payment-methods.js";
+import { RECEIPT_TEMPLATE_VERSION, type ReceiptDocument, type ReceiptImage } from "../pdf/receipt-template.js";
+import { renderReceiptPdf } from "../pdf/receipt-pdf.js";
+import { getNextReceiptNumber, getSettings, readAsset } from "./settings.js";
+import { snapshotCustomer } from "./customers.js";
+import { DomainError } from "./errors.js";
+import { audit } from "./audit.js";
+
+export interface ReceiptDeps {
+  db: DB;
+  files: FileStore;
+  pdf: PdfRenderer;
+}
+
+/** Test-only fault injection, to prove the rollback paths. */
+export interface IssueFaults {
+  /** Runs inside the transaction, after the archive file is written and before commit. */
+  afterFileWritten?: () => void;
+}
+
+/** Largest single receipt accepted: ₪10,000,000. A guard against typos, not a business rule. */
+export const MAX_AMOUNT_AGOROT = 1_000_000_000;
+
+// ---------------------------------------------------------------------------------------------
+// Input validation
+// ---------------------------------------------------------------------------------------------
+
+const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max, `עד ${max} תווים`)
+    .nullable()
+    .optional()
+    .transform((v) => (v ? v : null));
+
+const isoDate = z
+  .string("שדה חובה")
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "תאריך לא תקין")
+  .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), "תאריך לא תקין")
+  .refine((d) => d >= "2000-01-01", "תאריך לא תקין");
+
+const receiptSchema = z.object({
+  issueToken: z.uuid("מזהה הפקה לא תקין").optional(),
+  customerId: z.number("יש לבחור לקוח").int("יש לבחור לקוח").positive("יש לבחור לקוח"),
+  paymentDate: isoDate,
+  amountAgorot: z
+    .number("יש להזין סכום")
+    .int("סכום לא תקין: עד שתי ספרות אחרי הנקודה")
+    .positive("הסכום חייב להיות גדול מאפס")
+    .max(MAX_AMOUNT_AGOROT, `הסכום גבוה מ־${formatMoney(MAX_AMOUNT_AGOROT)}`),
+  paymentMethod: z.enum(PAYMENT_METHODS, "יש לבחור אמצעי תשלום"),
+  bankCode: optionalText(20),
+  branch: optionalText(20),
+  accountNumber: optionalText(30),
+  paymentReference: optionalText(200),
+  description: optionalText(500),
+  internalNote: optionalText(1000),
+});
+
+type ParsedInput = z.output<typeof receiptSchema>;
+
+function validationError(fields: Record<string, string>): DomainError {
+  return new DomainError("validation", "יש לתקן את השדות המסומנים.", 400, fields);
+}
+
+/** Parses the form; fields the payment method doesn't use are dropped, never stored. */
+export function parseReceiptInput(body: unknown): ParsedInput {
+  const result = receiptSchema.safeParse(body);
+  if (!result.success) {
+    const fields: Record<string, string> = {};
+    for (const issue of result.error.issues) fields[String(issue.path[0] ?? "form")] ??= issue.message;
+    throw validationError(fields);
+  }
+  const input = result.data;
+  const allowed = allowedFields(input.paymentMethod);
+  return {
+    ...input,
+    bankCode: allowed.has("bank_code") ? input.bankCode : null,
+    branch: allowed.has("branch") ? input.branch : null,
+    accountNumber: allowed.has("account_number") ? input.accountNumber : null,
+    paymentReference: allowed.has("payment_reference") ? input.paymentReference : null,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Context: settings, customer and date rules (I14), checked against "now"
+// ---------------------------------------------------------------------------------------------
+
+interface Prepared {
+  input: ParsedInput;
+  issueDate: string;
+  business: BusinessSnapshot;
+  customer: CustomerSnapshot;
+  warnings: string[];
+}
+
+function lastMainIssueDate(db: DB): string | null {
+  return db.prepare("SELECT MAX(issue_date) FROM receipts WHERE series = 'main'").pluck().get() as string | null;
+}
+
+function daysBetween(a: string, b: string): number {
+  return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
+}
+
+function prepare(db: DB, input: ParsedInput, now: Date): Prepared {
+  const settings = getSettings(db);
+  if (settings.missing.length) {
+    throw new DomainError("settings_incomplete", "כדי להפיק קבלה יש להשלים קודם את פרטי העסק בהגדרות.", 409);
+  }
+
+  const customerRow = db.prepare("SELECT archived_at FROM customers WHERE id = ?").get(input.customerId) as
+    | { archived_at: string | null }
+    | undefined;
+  if (!customerRow) throw validationError({ customerId: "הלקוח לא נמצא" });
+  if (customerRow.archived_at) throw validationError({ customerId: "הלקוח בארכיון. יש להחזיר אותו מהארכיון כדי להפיק לו קבלה." });
+
+  // The issue date is the day the receipt is actually issued, in Israel; the form never sets it.
+  const issueDate = todayInIsrael(now);
+  const fields: Record<string, string> = {};
+  if (input.paymentDate > issueDate && input.paymentMethod !== "cheque") {
+    fields.paymentDate = "תאריך התשלום לא יכול להיות אחרי תאריך ההפקה (היום). רק צ'ק דחוי יכול להיות עתידי.";
+  }
+  if (Object.keys(fields).length) throw validationError(fields);
+
+  const last = lastMainIssueDate(db);
+  if (last && issueDate < last) {
+    throw new DomainError(
+      "issue_date_order",
+      `תאריך ההפקה (${formatDate(issueDate)}) מוקדם מהקבלה האחרונה שהופקה (${formatDate(last)}). יש לבדוק את שעון המחשב.`,
+      409,
+    );
+  }
+
+  return {
+    input,
+    issueDate,
+    business: {
+      name: settings.businessName,
+      idLabel: settings.idLabel,
+      businessId: settings.businessId,
+      phone: settings.phone,
+      email: settings.email,
+      customerLabel: settings.customerLabel,
+      logoSha256: settings.logoSha256,
+      signatureSha256: settings.signatureSha256,
+    },
+    customer: snapshotCustomer(db, input.customerId),
+    warnings: warningsFor(db, input, issueDate),
+  };
+}
+
+/** Things worth a second look before confirming. They never block issuing. */
+function warningsFor(db: DB, input: ParsedInput, issueDate: string): string[] {
+  const warnings: string[] = [];
+  const late = daysBetween(input.paymentDate, issueDate);
+  if (late > 30) {
+    warnings.push(`התשלום התקבל לפני ${late} ימים. הקבלה תתויק בחודש התשלום (${input.paymentDate.slice(5, 7)}/${input.paymentDate.slice(0, 4)}).`);
+  }
+  if (input.paymentDate > issueDate) {
+    warnings.push(`צ'ק דחוי: תאריך התשלום ${formatDate(input.paymentDate)} עדיין לא הגיע.`);
+  }
+
+  // Possible duplicates (data model §5): same customer and amount within ±7 days of the payment date…
+  const similar = db
+    .prepare(
+      `SELECT number, payment_date FROM receipts_view
+       WHERE status = 'issued' AND customer_id = ? AND amount_agorot = ?
+         AND ABS(julianday(payment_date) - julianday(?)) <= 7
+       ORDER BY number`,
+    )
+    .all(input.customerId, input.amountAgorot, input.paymentDate) as { number: number; payment_date: string }[];
+  for (const r of similar) {
+    warnings.push(`כבר הופקה ללקוח הזה קבלה ${r.number} על אותו סכום, עם תאריך תשלום ${formatDate(r.payment_date)}.`);
+  }
+  // …and the same payment reference on the same account.
+  if (input.paymentReference) {
+    const sameRef = db
+      .prepare(
+        `SELECT number FROM receipts_view
+         WHERE status = 'issued' AND payment_reference = ? AND payment_method = ?
+           AND bank_code IS ? AND branch IS ? AND account_number IS ?`,
+      )
+      .all(input.paymentReference, input.paymentMethod, input.bankCode, input.branch, input.accountNumber) as {
+      number: number;
+    }[];
+    for (const r of sameRef) warnings.push(`האסמכתא ${input.paymentReference} כבר מופיעה בקבלה ${r.number}.`);
+  }
+  return warnings;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Template data
+// ---------------------------------------------------------------------------------------------
+
+function image(db: DB, files: FileStore, sha: string | null): ReceiptImage | null {
+  const asset = sha ? readAsset(db, files, sha) : null;
+  return asset ? { mime: asset.mime as ReceiptImage["mime"], data: asset.data } : null;
+}
+
+function documentFor(db: DB, files: FileStore, p: Prepared, variant: ReceiptDocument["variant"], number: number | null): ReceiptDocument {
+  const { input, business } = p;
+  return {
+    variant,
+    number,
+    issueDate: p.issueDate,
+    business: { name: business.name, idLabel: business.idLabel, businessId: business.businessId, phone: business.phone, email: business.email },
+    customerLabel: business.customerLabel,
+    customerName: p.customer.name,
+    payments: [
+      {
+        method: input.paymentMethod,
+        date: input.paymentDate,
+        bankCode: input.bankCode,
+        branch: input.branch,
+        accountNumber: input.accountNumber,
+        reference: input.paymentReference,
+        amountAgorot: input.amountAgorot,
+      },
+    ],
+    withholdingAgorot: 0,
+    description: input.description,
+    logo: image(db, files, business.logoSha256),
+    signature: image(db, files, business.signatureSha256),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Check and preview (nothing is stored, no number is used)
+// ---------------------------------------------------------------------------------------------
+
+export function checkReceipt(db: DB, body: unknown, now = new Date()): ReceiptCheck {
+  const p = prepare(db, parseReceiptInput(body), now);
+  return {
+    customerName: p.customer.name,
+    amountAgorot: p.input.amountAgorot,
+    issueDate: p.issueDate,
+    paymentDate: p.input.paymentDate,
+    paymentMethod: p.input.paymentMethod,
+    nextNumber: getNextReceiptNumber(db),
+    warnings: p.warnings,
+  };
+}
+
+/** A draft of exactly what was entered: 000000, "(טיוטה)", watermark. */
+export async function previewReceipt({ db, files, pdf }: ReceiptDeps, body: unknown, now = new Date()): Promise<Buffer> {
+  const p = prepare(db, parseReceiptInput(body), now);
+  return renderReceiptPdf(pdf, documentFor(db, files, p, "draft", null), now);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Issue
+// ---------------------------------------------------------------------------------------------
+
+const sha256 = (data: Buffer) => crypto.createHash("sha256").update(data).digest("hex");
+
+/** "לקוחה לדוגמה בע"מ" → "לקוחה-לדוגמה-בעמ": a filename part that is safe on every OS. */
+export function fileSlug(name: string): string {
+  const slug = name
+    .normalize("NFC")
+    .replace(/[֑-ׇ]/g, "") // niqqud and cantillation
+    .replace(/["'`׳״]/g, "") // quotes, geresh, gershayim
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40)
+    .replace(/-+$/, "");
+  return slug || "customer";
+}
+
+/** archive/YYYY/MM/{number}_{customer}.pdf, by payment date (D2). */
+export function archivePath(paymentDate: string, number: number, customerName: string): string {
+  return `archive/${paymentDate.slice(0, 4)}/${paymentDate.slice(5, 7)}/${number}_${fileSlug(customerName)}.pdf`;
+}
+
+const locks = new WeakMap<DB, Promise<unknown>>();
+
+/** Runs issues for one database strictly one after another (I10's process-level mutex). */
+function serialized<T>(db: DB, fn: () => Promise<T>): Promise<T> {
+  const previous = locks.get(db) ?? Promise.resolve();
+  const run = previous.then(fn, fn);
+  locks.set(db, run.catch(() => undefined));
+  return run;
+}
+
+interface ReceiptRow {
+  id: number;
+  series: string;
+  number: number;
+  source_system: Receipt["sourceSystem"];
+  issue_token: string | null;
+  issue_date: string;
+  issued_at: string | null;
+  customer_id: number;
+  customer_name: string;
+  customer_snapshot: string;
+  business_snapshot: string;
+  description: string | null;
+  internal_note: string | null;
+  payment_method: PaymentMethod;
+  payment_date: string;
+  bank_code: string | null;
+  branch: string | null;
+  account_number: string | null;
+  payment_reference: string | null;
+  amount_agorot: number;
+  withholding_agorot: number;
+  pdf_path: string;
+  pdf_sha256: string;
+  status: Receipt["status"];
+}
+
+function toSummary(r: ReceiptRow): ReceiptSummary {
+  return {
+    id: r.id,
+    number: r.number,
+    issueDate: r.issue_date,
+    paymentDate: r.payment_date,
+    customerId: r.customer_id,
+    customerName: r.customer_name,
+    amountAgorot: r.amount_agorot,
+    paymentMethod: r.payment_method,
+    status: r.status,
+  };
+}
+
+function toReceipt(r: ReceiptRow): Receipt {
+  return {
+    ...toSummary(r),
+    sourceSystem: r.source_system,
+    issuedAt: r.issued_at,
+    customer: JSON.parse(r.customer_snapshot) as CustomerSnapshot,
+    business: JSON.parse(r.business_snapshot) as BusinessSnapshot,
+    bankCode: r.bank_code,
+    branch: r.branch,
+    accountNumber: r.account_number,
+    paymentReference: r.payment_reference,
+    withholdingAgorot: r.withholding_agorot,
+    description: r.description,
+    internalNote: r.internal_note,
+    pdfFileName: r.pdf_path.split("/").pop()!,
+    pdfSha256: r.pdf_sha256,
+  };
+}
+
+function rowById(db: DB, id: number): ReceiptRow | undefined {
+  return db.prepare("SELECT * FROM receipts_view WHERE id = ?").get(id) as ReceiptRow | undefined;
+}
+
+export function getReceipt(db: DB, id: number): Receipt {
+  const row = rowById(db, id);
+  if (!row) throw new DomainError("not_found", "הקבלה לא נמצאה.", 404);
+  return toReceipt(row);
+}
+
+export function listReceipts(db: DB): ReceiptSummary[] {
+  const rows = db.prepare("SELECT * FROM receipts_view ORDER BY issue_date DESC, number DESC").all() as ReceiptRow[];
+  return rows.map(toSummary);
+}
+
+/** A replay must be the same request: a token reused for different data is refused, not merged. */
+function assertSameRequest(row: ReceiptRow, input: ParsedInput): void {
+  const same =
+    row.customer_id === input.customerId &&
+    row.amount_agorot === input.amountAgorot &&
+    row.payment_date === input.paymentDate &&
+    row.payment_method === input.paymentMethod;
+  if (!same) {
+    throw new DomainError(
+      "token_conflict",
+      `הטופס הזה כבר הפיק את קבלה ${row.number}, עם פרטים אחרים. כדי להפיק קבלה נוספת יש לפתוח טופס חדש.`,
+      409,
+      { receiptId: String(row.id) },
+    );
+  }
+}
+
+export async function issueReceipt(deps: ReceiptDeps, body: unknown, faults: IssueFaults = {}): Promise<IssueResult> {
+  const { db, files, pdf } = deps;
+  const input = parseReceiptInput(body);
+  if (!input.issueToken) throw validationError({ issueToken: "חסר מזהה הפקה" });
+  const token = input.issueToken;
+
+  return serialized(db, async () => {
+    const replay = db.prepare("SELECT * FROM receipts_view WHERE issue_token = ?").get(token) as ReceiptRow | undefined;
+    if (replay) {
+      assertSameRequest(replay, input);
+      return { receipt: toReceipt(replay), replayed: true };
+    }
+
+    const issuedAt = new Date();
+    const p = prepare(db, input, issuedAt);
+    const number = getNextReceiptNumber(db);
+
+    // Rendered before any write: if Chrome fails, nothing has changed and no number is used.
+    const pdfFailed = () => new DomainError("pdf_failed", "יצירת קובץ ה-PDF נכשלה. הקבלה לא הופקה ולא נצרך מספר.", 500);
+    let bytes: Buffer;
+    try {
+      bytes = await renderReceiptPdf(pdf, documentFor(db, files, p, "original", number), issuedAt);
+    } catch (err) {
+      if (err instanceof DomainError) throw err; // e.g. no Chrome/Edge installed
+      console.error("receipt PDF rendering failed:", err);
+      throw pdfFailed();
+    }
+    if (bytes.length < 100 || bytes.subarray(0, 5).toString("latin1") !== "%PDF-") throw pdfFailed();
+    const hash = sha256(bytes);
+    const relPath = archivePath(input.paymentDate, number, p.customer.name);
+    const stamp = issuedAt.toISOString();
+
+    let written = false;
+    let id: number;
+    try {
+      id = db
+        .transaction(() => {
+          if (getNextReceiptNumber(db) !== number) {
+            throw new DomainError("number_changed", "מספור הקבלות השתנה בזמן ההפקה. הקבלה לא הופקה; אפשר לנסות שוב.", 409);
+          }
+          const result = db
+            .prepare(
+              `INSERT INTO receipts (series, number, source_system, issue_token, template_version, issue_date, issued_at,
+                 customer_id, customer_name, customer_snapshot, business_snapshot, description, internal_note,
+                 payment_method, payment_date, bank_code, branch, account_number, payment_reference,
+                 amount_agorot, withholding_agorot, currency, pdf_path, pdf_sha256, created_at)
+               VALUES ('main', @number, 'app', @token, @templateVersion, @issueDate, @issuedAt,
+                 @customerId, @customerName, @customerSnapshot, @businessSnapshot, @description, @internalNote,
+                 @paymentMethod, @paymentDate, @bankCode, @branch, @accountNumber, @paymentReference,
+                 @amountAgorot, 0, 'ILS', @pdfPath, @pdfSha256, @issuedAt)`,
+            )
+            .run({
+              number,
+              token,
+              templateVersion: RECEIPT_TEMPLATE_VERSION,
+              issueDate: p.issueDate,
+              issuedAt: stamp,
+              customerId: input.customerId,
+              customerName: p.customer.name,
+              customerSnapshot: JSON.stringify(p.customer),
+              businessSnapshot: JSON.stringify(p.business),
+              description: input.description,
+              internalNote: input.internalNote,
+              paymentMethod: input.paymentMethod,
+              paymentDate: input.paymentDate,
+              bankCode: input.bankCode,
+              branch: input.branch,
+              accountNumber: input.accountNumber,
+              paymentReference: input.paymentReference,
+              amountAgorot: input.amountAgorot,
+              pdfPath: relPath,
+              pdfSha256: hash,
+            });
+          const newId = Number(result.lastInsertRowid);
+          audit(db, "receipt", newId, "issued", { number, path: relPath, sha256: hash, warnings: p.warnings });
+
+          // The file is written last inside the transaction, so a failure to write rolls the row back.
+          files.writeNew(relPath, bytes);
+          written = true;
+          faults.afterFileWritten?.();
+          if (sha256(files.read(relPath)) !== hash) throw new Error("archive file does not match what was written");
+          return newId;
+        })
+        .immediate();
+    } catch (err) {
+      // Rolled back: the number is free again, so the file must not stay behind. Double-check that
+      // no committed row refers to it before deleting.
+      if (written && !db.prepare("SELECT 1 FROM receipts WHERE pdf_path = ?").get(relPath)) {
+        files.removeUncommitted(relPath);
+      }
+      if (err instanceof DomainError) throw err;
+      if (err instanceof Error && /^SqliteError$/.test(err.constructor.name)) throw err; // translated by the error handler
+      console.error("receipt issue rolled back:", err);
+      throw new DomainError("issue_failed", "ההפקה נכשלה ולא הושלמה. הקבלה לא הופקה ולא נצרך מספר.", 500);
+    }
+    return { receipt: getReceipt(db, id), replayed: false };
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Download and convenience lookups
+// ---------------------------------------------------------------------------------------------
+
+/** The stored original, byte for byte, after checking it against the hash recorded at issue (I9, I11). */
+export function readReceiptPdf(db: DB, files: FileStore, id: number): { data: Buffer; receipt: Receipt } {
+  const receipt = getReceipt(db, id);
+  const row = rowById(db, id)!;
+  const broken = () =>
+    new DomainError(
+      "pdf_integrity",
+      "קובץ המקור של הקבלה חסר או שונה מהקובץ שנשמר בהפקה, ולכן לא יוחזר. יש לשחזר את תיקיית הנתונים מגיבוי.",
+      500,
+    );
+  if (!files.exists(row.pdf_path)) throw broken();
+  const data = files.read(row.pdf_path);
+  if (sha256(data) !== row.pdf_sha256) throw broken();
+  audit(db, "receipt", id, "downloaded");
+  return { data, receipt };
+}
+
+export function lastPaymentFor(db: DB, customerId: number): LastPayment | null {
+  const row = db
+    .prepare(
+      `SELECT payment_method, bank_code, branch, account_number FROM receipts
+       WHERE customer_id = ? ORDER BY issue_date DESC, id DESC LIMIT 1`,
+    )
+    .get(customerId) as Pick<ReceiptRow, "payment_method" | "bank_code" | "branch" | "account_number"> | undefined;
+  return row
+    ? { paymentMethod: row.payment_method, bankCode: row.bank_code, branch: row.branch, accountNumber: row.account_number }
+    : null;
+}

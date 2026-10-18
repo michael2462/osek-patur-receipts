@@ -15,6 +15,10 @@ export interface AppConfig {
   port: number;
   chromePath: string | undefined;
   production: boolean;
+  /** APP_MODE=demo: fictional data in a separate data directory, marked DEMO in the UI. */
+  demo: boolean;
+  /** The real data directory (DATA_DIR unset), so demo mode can refuse to touch it. */
+  defaultDataDir: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -32,5 +36,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     port: Number(env.PORT ?? 4317),
     chromePath: env.CHROME_PATH || undefined,
     production: env.NODE_ENV === "production",
+    demo: env.APP_MODE === "demo",
+    defaultDataDir: path.join(projectRoot, "data"),
   };
 }

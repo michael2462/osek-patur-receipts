@@ -6,8 +6,15 @@ import { initDatabase } from "./db/init.js";
 import { buildApp } from "./app.js";
 import { LocalFileStore } from "./storage/file-store.js";
 import { ChromePdfRenderer, findBrowserExecutable } from "./pdf/renderer.js";
+import { seedDemoData } from "./demo.js";
 
 const config = loadConfig();
+
+// Demo mode must never run on the real data directory (database, archive, numbering).
+if (config.demo && path.resolve(config.dataDir) === path.resolve(config.defaultDataDir)) {
+  console.error("APP_MODE=demo requires a separate DATA_DIR. Refusing to start on the real data directory.");
+  process.exit(1);
+}
 const { db, applied, backup } = initDatabase(config);
 if (applied.length) console.log(`Applied migrations: ${applied.join(", ")}`);
 if (backup) console.log(`Daily backup: ${backup}`);
@@ -15,7 +22,13 @@ if (backup) console.log(`Daily backup: ${backup}`);
 const browser = findBrowserExecutable(config.chromePath);
 console.log(browser ? `PDF rendering: ${browser}` : "PDF rendering unavailable: Chrome/Edge not found (set CHROME_PATH).");
 
-const app = buildApp({ db, files: new LocalFileStore(config.dataDir), pdf: new ChromePdfRenderer(browser) });
+const files = new LocalFileStore(config.dataDir);
+if (config.demo) {
+  console.log(`DEMO MODE. Data: ${config.dataDir}`);
+  if (seedDemoData(db, files)) console.log("Demo data created (fictional business and customers).");
+}
+
+const app = buildApp({ db, files, pdf: new ChromePdfRenderer(browser), demo: config.demo });
 
 // In production the server also serves the built UI; in development Vite does (with /api proxied here).
 const webDist = path.join(config.projectRoot, "web", "dist");

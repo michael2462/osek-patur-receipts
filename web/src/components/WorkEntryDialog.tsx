@@ -6,6 +6,7 @@ import { entryAmountAgorot, formatHours, parseHours } from "../../../shared/hour
 import { api, ApiFailure } from "../api";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Field } from "./Field";
+import { DateField } from "./DateField";
 
 const LAST_CUSTOMER_KEY = "hours.lastCustomerId";
 
@@ -214,13 +215,13 @@ function EntryForm({
   return (
     <form onSubmit={onSubmit} noValidate>
       <div className="card-body form-grid">
-        <Field
+        <DateField
           label="תאריך"
           required
-          type="date"
+          shortcuts
           value={date}
           max={todayInIsrael()}
-          onChange={(e) => (setDate(e.target.value), setErrors((x) => ({ ...x, workDate: "" })))}
+          onChange={(iso) => (setDate(iso), setErrors((x) => ({ ...x, workDate: "" })))}
           error={errors.workDate}
         />
 

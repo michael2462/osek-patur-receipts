@@ -5,6 +5,13 @@ import type {
   CustomerInput,
   CustomerMatch,
   CustomerStatusFilter,
+  IntegrityReport,
+  IssueResult,
+  LastPayment,
+  Receipt,
+  ReceiptCheck,
+  ReceiptInput,
+  ReceiptSummary,
   Settings,
   SettingsInput,
   SameDayInfo,
@@ -45,7 +52,24 @@ async function request<T>(method: string, url: string, body?: unknown, contentTy
   return data as T;
 }
 
+/** POST that answers with a file (the draft PDF); errors still come back as JSON. */
+async function requestBlob(url: string, body: unknown): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch {
+    throw new ApiFailure(0, { error: "network", message: "אין חיבור לשרת המקומי. האם האפליקציה פועלת?" });
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiFailure(res.status, data ?? { error: "http", message: `שגיאה (${res.status})` });
+  }
+  return res.blob();
+}
+
 export const api = {
+  health: () => request<{ ok: boolean; demo: boolean; nextReceiptNumber: number; integrity: IntegrityReport }>("GET", "/api/health"),
+
   getSettings: () => request<Settings>("GET", "/api/settings"),
   saveSettings: (input: SettingsInput) => request<Settings>("PUT", "/api/settings", input),
   setNextReceiptNumber: (nextNumber: number) =>
@@ -82,6 +106,16 @@ export const api = {
       "GET",
       `/api/work-entries/same-day?customerId=${customerId}&date=${date}${excludeId ? `&excludeId=${excludeId}` : ""}`,
     ),
+
+  listReceipts: () => request<ReceiptSummary[]>("GET", "/api/receipts"),
+  getReceipt: (id: number) => request<Receipt>("GET", `/api/receipts/${id}`),
+  checkReceipt: (input: ReceiptInput) => request<ReceiptCheck>("POST", "/api/receipts/check", input),
+  previewReceipt: (input: ReceiptInput) => requestBlob("/api/receipts/preview", input),
+  issueReceipt: (input: ReceiptInput) => request<IssueResult>("POST", "/api/receipts", input),
+  lastPayment: (customerId: number) =>
+    request<LastPayment | null>("GET", `/api/receipts/last-payment?customerId=${customerId}`),
 };
+
+export const receiptPdfUrl = (id: number, download = false) => `/api/receipts/${id}/pdf${download ? "?download=1" : ""}`;
 
 export const assetUrl = (sha: string) => `/api/assets/${sha}`;

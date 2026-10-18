@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { testApp, VALID_SETTINGS, TINY_PNG } from "./helpers/app.js";
 import { isValidIsraeliId, isValidPhone } from "../shared/validation.js";
-import { formatMoney, parseMoney, formatDate, todayInIsrael } from "../shared/format.js";
+import { formatMoney, parseMoney, formatDate, todayInIsrael, parseDisplayDate, formatDateTime, addDays } from "../shared/format.js";
 
 let t: ReturnType<typeof testApp>;
 beforeEach(() => {
@@ -109,6 +109,22 @@ describe("shared helpers", () => {
     expect(isValidPhone("050-1234567")).toBe(true);
     expect(isValidPhone("+972501234567")).toBe(true);
     expect(isValidPhone("12")).toBe(false);
+  });
+
+  it("reads typed dates day-first and shows timestamps as DD/MM/YYYY HH:MM in Israel time", () => {
+    const today = "2026-10-18";
+    expect(parseDisplayDate("18/10/2026", today)).toBe("2026-10-18");
+    expect(parseDisplayDate("1.2.26", today)).toBe("2026-02-01");
+    expect(parseDisplayDate("05-09-2025", today)).toBe("2025-09-05");
+    expect(parseDisplayDate("3/4", today)).toBe("2026-04-03");
+    expect(parseDisplayDate("18102026", today)).toBe("2026-10-18");
+    expect(parseDisplayDate("181026", today)).toBe("2026-10-18");
+    for (const bad of ["", "31/02/2026", "13/13/2026", "2026-10-18", "abc", "1/1/1999", "18/10/202"]) {
+      expect(parseDisplayDate(bad, today), bad).toBeNull();
+    }
+    expect(addDays("2026-03-01", -1)).toBe("2026-02-28");
+    expect(formatDateTime("2026-10-18T12:37:00.000Z")).toBe("18/10/2026 15:37");
+    expect(formatDateTime("2026-01-05T22:05:00.000Z")).toBe("06/01/2026 00:05"); // winter time, next day in Israel
   });
 
   it("formats money and dates", () => {

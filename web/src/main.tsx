@@ -14,14 +14,18 @@ import { Placeholder } from "./pages/Placeholder";
 import { CustomersPage } from "./pages/CustomersPage";
 import { CustomerPage } from "./pages/CustomerPage";
 import { HoursPage } from "./pages/HoursPage";
+import { NewReceiptPage } from "./pages/NewReceiptPage";
+import { ReceiptPage } from "./pages/ReceiptPage";
+import { ReceiptsPage } from "./pages/ReceiptsPage";
 
 const router = createBrowserRouter([
   {
     element: <Layout />,
     children: [
       { path: "/", element: <Placeholder title="לוח בקרה" step={9} /> },
-      { path: "/receipts", element: <Placeholder title="קבלות" step={6} /> },
-      { path: "/receipts/new", element: <Placeholder title="קבלה חדשה" step={5} /> },
+      { path: "/receipts", element: <ReceiptsPage /> },
+      { path: "/receipts/new", element: <NewReceiptPage /> },
+      { path: "/receipts/:id", element: <ReceiptPage /> },
       { path: "/customers", element: <CustomersPage /> },
       { path: "/customers/:id", element: <CustomerPage /> },
       { path: "/hours", element: <HoursPage /> },

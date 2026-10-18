@@ -1,4 +1,5 @@
 /** JSON shapes exchanged between the server and the UI. */
+import type { PaymentMethod } from "./payment-methods.js";
 
 export type CustomerLabel = "עבור" | "לכבוד";
 
@@ -142,4 +143,104 @@ export interface WorkEntriesResponse {
 export interface SameDayInfo {
   entryCount: number;
   minutes: number;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Receipts
+// ---------------------------------------------------------------------------------------------
+
+/** What the new-receipt form sends. Amounts are integer agorot; dates are 'YYYY-MM-DD'. */
+export interface ReceiptInput {
+  /** A UUID made once per form session: retrying with it never issues twice (I8). */
+  issueToken?: string;
+  customerId: number;
+  paymentDate: string;
+  amountAgorot: number;
+  paymentMethod: PaymentMethod;
+  bankCode: string | null;
+  branch: string | null;
+  accountNumber: string | null;
+  paymentReference: string | null;
+  /** Printed in the "הערות:" row. */
+  description: string | null;
+  /** Private; never printed. */
+  internalNote: string | null;
+}
+
+/** Business details as printed on an issued receipt (I11). */
+export interface BusinessSnapshot {
+  name: string;
+  idLabel: string;
+  businessId: string;
+  phone: string | null;
+  email: string;
+  customerLabel: CustomerLabel;
+  logoSha256: string | null;
+  signatureSha256: string | null;
+}
+
+/** The server's answer before confirmation: what will be issued, and anything worth a second look. */
+export interface ReceiptCheck {
+  customerName: string;
+  amountAgorot: number;
+  /** The date the receipt gets if issued now (Israel time). */
+  issueDate: string;
+  paymentDate: string;
+  paymentMethod: PaymentMethod;
+  /** The number the next issue will take (informational; assigned only at issue). */
+  nextNumber: number;
+  warnings: string[];
+}
+
+export type ReceiptStatus = "issued" | "cancelled";
+
+export interface ReceiptSummary {
+  id: number;
+  number: number;
+  issueDate: string;
+  paymentDate: string;
+  customerId: number;
+  customerName: string;
+  amountAgorot: number;
+  paymentMethod: PaymentMethod;
+  status: ReceiptStatus;
+}
+
+export interface Receipt extends ReceiptSummary {
+  sourceSystem: "app" | "ypay" | "yeshinvoice" | "invoice4u";
+  issuedAt: string | null;
+  customer: CustomerSnapshot;
+  business: BusinessSnapshot;
+  bankCode: string | null;
+  branch: string | null;
+  accountNumber: string | null;
+  paymentReference: string | null;
+  withholdingAgorot: number;
+  description: string | null;
+  internalNote: string | null;
+  pdfFileName: string;
+  pdfSha256: string;
+}
+
+export interface IssueResult {
+  receipt: Receipt;
+  /** True when this request repeated an earlier one (same issueToken): nothing new was issued. */
+  replayed: boolean;
+}
+
+/** Payment details from the customer's most recent receipt, offered to save typing (D5: never stored on the customer). */
+export interface LastPayment {
+  paymentMethod: PaymentMethod;
+  bankCode: string | null;
+  branch: string | null;
+  accountNumber: string | null;
+}
+
+export interface IntegrityReport {
+  checkedAt: string;
+  receiptsChecked: number;
+  /** Archive files that no committed receipt refers to (left by an interrupted issue), moved aside. */
+  quarantined: string[];
+  /** Committed receipts whose stored original is missing or no longer matches its hash. */
+  problems: { receiptId: number; number: number; path: string; problem: "missing" | "hash_mismatch" }[];
 }

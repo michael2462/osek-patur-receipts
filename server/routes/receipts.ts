@@ -4,16 +4,78 @@ import type { FileStore } from "../storage/file-store.js";
 import type { PdfRenderer } from "../pdf/renderer.js";
 import { renderReceiptPdf } from "../pdf/receipt-pdf.js";
 import { templatePreviewDocument } from "../domain/receipt-preview.js";
+import {
+  checkReceipt,
+  getReceipt,
+  issueReceipt,
+  lastPaymentFor,
+  listReceipts,
+  previewReceipt,
+  readReceiptPdf,
+} from "../domain/receipts.js";
+import { DomainError } from "../domain/errors.js";
 
-export function receiptRoutes(app: FastifyInstance, { db, files, pdf }: { db: DB; files: FileStore; pdf: PdfRenderer }): void {
-  // A draft rendered on the fly. Nothing is stored and no receipt number is used.
+function parseId(raw: string): number {
+  const id = Number(raw);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new DomainError("not_found", "הקבלה לא נמצאה.", 404);
+  return id;
+}
+
+const pdfHeaders = (disposition: string) => ({
+  "Content-Type": "application/pdf",
+  "Content-Disposition": disposition,
+  "X-Content-Type-Options": "nosniff",
+});
+
+type IdParams = { Params: { id: string } };
+
+export function receiptRoutes(app: FastifyInstance, deps: { db: DB; files: FileStore; pdf: PdfRenderer }): void {
+  const { db, files, pdf } = deps;
+
+  // A draft rendered on the fly from Settings and sample data. Nothing is stored and no number is used.
   app.get("/api/receipts/template-preview.pdf", async (_req, reply) => {
     const bytes = await renderReceiptPdf(pdf, templatePreviewDocument(db, files));
     return reply
-      .header("Content-Type", "application/pdf")
-      .header("Content-Disposition", 'inline; filename="receipt-preview.pdf"')
+      .headers(pdfHeaders('inline; filename="receipt-preview.pdf"'))
       .header("Cache-Control", "no-store")
-      .header("X-Content-Type-Options", "nosniff")
       .send(bytes);
+  });
+
+  app.get("/api/receipts", async () => listReceipts(db));
+
+  app.get<{ Querystring: { customerId?: string } }>("/api/receipts/last-payment", async (req) => {
+    const id = Number(req.query.customerId);
+    return Number.isSafeInteger(id) && id > 0 ? lastPaymentFor(db, id) : null;
+  });
+
+  // Validation, warnings and the summary shown in the confirmation dialog.
+  app.post("/api/receipts/check", async (req) => checkReceipt(db, req.body));
+
+  // A draft PDF of exactly what was entered. Nothing is stored and no number is used.
+  app.post("/api/receipts/preview", async (req, reply) => {
+    const bytes = await previewReceipt(deps, req.body);
+    return reply
+      .headers(pdfHeaders('inline; filename="receipt-draft.pdf"'))
+      .header("Cache-Control", "no-store")
+      .send(bytes);
+  });
+
+  // Issue. 201 for a new receipt; 200 when the same issueToken was already issued (nothing new happens).
+  app.post("/api/receipts", async (req, reply) => {
+    const result = await issueReceipt(deps, req.body);
+    return reply.code(result.replayed ? 200 : 201).send(result);
+  });
+
+  app.get<IdParams>("/api/receipts/:id", async (req) => getReceipt(db, parseId(req.params.id)));
+
+  // Always the stored original, verified against its hash; never re-rendered.
+  app.get<IdParams & { Querystring: { download?: string } }>("/api/receipts/:id/pdf", async (req, reply) => {
+    const { data, receipt } = readReceiptPdf(db, files, parseId(req.params.id));
+    const ascii = `receipt-${receipt.number}.pdf`;
+    const kind = req.query.download ? "attachment" : "inline";
+    return reply
+      .headers(pdfHeaders(`${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(receipt.pdfFileName)}`))
+      .header("Cache-Control", "private, no-cache")
+      .send(data);
   });
 }

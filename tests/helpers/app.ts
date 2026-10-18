@@ -3,20 +3,25 @@ import os from "node:os";
 import path from "node:path";
 import { buildApp } from "../../server/app.js";
 import { LocalFileStore } from "../../server/storage/file-store.js";
+import type { PdfRenderer } from "../../server/pdf/renderer.js";
 import { freshDb } from "./db.js";
 
 /** A full app instance over an in-memory DB and a throwaway data directory. */
-export function testApp() {
+export function testApp(options: { pdf?: PdfRenderer } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "receipt-app-test-"));
   const db = freshDb();
   const files = new LocalFileStore(dataDir);
-  const app = buildApp({ db, files });
+  const app = buildApp({ db, files, pdf: options.pdf });
   const cleanup = async () => {
     await app.close();
     db.close();
-    // Stored files are read-only by design; make them writable so the temp dir can be removed.
+    // Stored files are read-only by design; make them writable, then delete them one by one with
+    // unlinkSync: Node 24's fs.rmSync silently skips non-ASCII (Hebrew) names on Windows.
     for (const f of fs.readdirSync(dataDir, { recursive: true, withFileTypes: true })) {
-      if (f.isFile()) fs.chmodSync(path.join(f.parentPath, f.name), 0o666);
+      if (!f.isFile()) continue;
+      const file = path.join(f.parentPath, f.name);
+      fs.chmodSync(file, 0o666);
+      fs.unlinkSync(file);
     }
     fs.rmSync(dataDir, { recursive: true, force: true });
   };

@@ -14,6 +14,8 @@ export class DomainError extends Error {
 const TRIGGER_MESSAGES: [RegExp, string][] = [
   [/receipt counter can only move forward/, "אפשר רק להגדיל את מספר הקבלה הבא."],
   [/receipt counter must be above every existing number/, "המספר חייב להיות גדול מכל מספר קבלה קיים."],
+  [/receipt number must equal the next number/, "מספור הקבלות השתנה בזמן ההפקה. הקבלה לא הופקה; אפשר לנסות שוב."],
+  [/issue date cannot be earlier than the last issued receipt/, "תאריך ההפקה מוקדם מהקבלה האחרונה שהופקה. יש לבדוק את שעון המחשב."],
   [/issued receipts are immutable/, "קבלה שהופקה אינה ניתנת לעריכה."],
   [/issued receipts cannot be deleted/, "קבלה שהופקה אינה ניתנת למחיקה."],
   [/customer is archived/, "הלקוח בארכיון. יש להחזיר אותו מהארכיון כדי לרשום לו שעות."],

@@ -28,6 +28,7 @@ Everything lives in `data/`, which is never committed:
 | `archive/YYYY/MM/` | Issued PDFs, filed by payment month |
 | `assets/` | Logo and signature, stored by content hash |
 | `backups/` | A daily snapshot, plus one before each migration |
+| `quarantine/` | Files left by an interrupted issue, moved aside at startup (`NOT-ISSUED_…`). They were never issued; keep them for inspection or delete them |
 
 Set `DATA_DIR` to move it elsewhere. **Back up the whole `data/` folder.**
 
