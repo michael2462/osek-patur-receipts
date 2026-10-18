@@ -236,8 +236,11 @@ export function NewReceiptPage() {
         </header>
         <div className="notice notice-error" role="alert">
           <div>
-            <strong>אי אפשר להפיק קבלה כעת: הנתונים אינם עקביים.</strong> {integrity.integrity?.blockReasons.join(" ")} ההפקה
-            תתאפשר שוב אחרי שהנתונים ישוחזרו, או אחרי אישור מפורש של הפער. <Link to="/integrity">להנחיות השחזור</Link>
+            <strong>אי אפשר להפיק קבלה כעת: הנתונים אינם עקביים.</strong> {integrity.integrity?.blockReasons.join(" ")} שום קובץ לא
+            הוזז ולא נמחק, ושום מספר לא נצרך. ההפקה תתאפשר שוב מאליה אחרי שהנתונים ישוחזרו מגיבוי.{" "}
+            <Link to="/integrity">
+              <strong>להנחיות השחזור</strong>
+            </Link>
           </div>
         </div>
       </div>

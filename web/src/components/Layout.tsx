@@ -69,14 +69,18 @@ function IntegrityNotices({ integrity }: { integrity: IntegrityReport }) {
           <div>
             <strong>הפקת קבלות חסומה: הנתונים אינם עקביים.</strong> {blockReasons[0]}
             {blockReasons.length > 1 && ` ועוד ${blockReasons.length - 1} ${blockReasons.length === 2 ? "בעיה" : "בעיות"}.`} שום קובץ
-            לא הוזז ולא נמחק. <Link to="/integrity">לפרטים ולהנחיות השחזור</Link>
+            לא הוזז ולא נמחק, וכל הקבלות שהופקו שמורות. הפעולה הבטוחה היא לשחזר מגיבוי.{" "}
+            <Link to="/integrity">
+              <strong>להנחיות השחזור</strong>
+            </Link>
           </div>
         </div>
       )}
       {acknowledgedOnly && (
         <div className="notice notice-warning integrity-banner" role="status">
           <div>
-            יש פערים בנתונים שאושרו במפורש (רשומות או קבצים של קבלות שלא ניתן היה לשחזר). הפקת קבלות פועלת.{" "}
+            יש פערים בנתונים שנרשמו במפורש כבלתי ניתנים לשחזור (רשומות או קבצים של קבלות). הקבלות האלה אינן נכללות בסיכומים. הפקת
+            קבלות פועלת.{" "}
             <Link to="/integrity">לפרטים</Link>
           </div>
         </div>

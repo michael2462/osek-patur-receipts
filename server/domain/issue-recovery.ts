@@ -149,6 +149,9 @@ const numberList = (numbers: number[]) => {
   return sorted.length > 6 ? `${sorted.slice(0, 5).join(", ")} ועוד ${sorted.length - 5}` : sorted.join(", ");
 };
 
+/** "מספר 800006" or "מספרים 800006, 800007". */
+const numbersPhrase = (numbers: number[]) => (numbers.length === 1 ? `מספר ${numbers[0]}` : `מספרים ${numberList(numbers)}`);
+
 interface BackupFigures {
   receiptCount: number;
   highestNumber: number | null;
@@ -248,16 +251,20 @@ export class IntegrityMonitor {
     }
     if (pendingUnrecorded.length) {
       blockReasons.push(
-        `בארכיון נמצאו ${pendingUnrecorded.length === 1 ? "קובץ קבלה אחד" : `${pendingUnrecorded.length} קובצי קבלות`} שאין להם רשומה במסד הנתונים (מספרים ${numberList(pendingUnrecorded.map((u) => u.number))}). ` +
+        `בארכיון נמצאו ${pendingUnrecorded.length === 1 ? "קובץ קבלה אחד" : `${pendingUnrecorded.length} קובצי קבלות`} שאין להם רשומה במסד הנתונים (${numbersPhrase(pendingUnrecorded.map((u) => u.number))}). ` +
           `כנראה שמסד הנתונים שוחזר מגיבוי ישן יותר מהארכיון, ורשומות של קבלות שהופקו חסרות בו. הקבצים לא הוזזו ולא שונו.`,
       );
     }
     if (missingNumbers.length) {
-      blockReasons.push(`למספרים ${numberList(missingNumbers)} אין רשומה במסד הנתונים ואין קובץ בארכיון.`);
+      blockReasons.push(
+        missingNumbers.length === 1
+          ? `למספר ${missingNumbers[0]} אין רשומה במסד הנתונים ואין קובץ בארכיון: גם הרשומה וגם קובץ המקור של הקבלה הזאת חסרים.`
+          : `למספרים ${numberList(missingNumbers)} אין רשומה במסד הנתונים ואין קובץ בארכיון: גם הרשומות וגם קובצי המקור של הקבלות האלה חסרים.`,
+      );
     }
     if (pendingProblems.length) {
       blockReasons.push(
-        `קובץ המקור של ${pendingProblems.length === 1 ? "קבלה אחת" : `${pendingProblems.length} קבלות`} חסר או שונה מהקובץ שנשמר בהפקה (מספרים ${numberList(pendingProblems.map((p) => p.number))}). ההורדה שלהן חסומה.`,
+        `קובץ המקור של ${pendingProblems.length === 1 ? "קבלה אחת" : `${pendingProblems.length} קבלות`} חסר או שונה מהקובץ שנשמר בהפקה (${numbersPhrase(pendingProblems.map((p) => p.number))}). ההורדה שלהן חסומה.`,
       );
     }
 

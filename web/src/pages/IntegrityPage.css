@@ -140,3 +140,130 @@
   display: grid;
   gap: var(--s-16);
 }
+
+/* The recommended action: restore from a backup. Stands out from the detail cards. */
+.ig-safe {
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+.ig-safe .card-header {
+  background: var(--accent-soft);
+  border-radius: var(--r-14) var(--r-14) 0 0;
+}
+
+.ig-safe .card-header h2 {
+  margin-top: var(--s-4);
+}
+
+.ig-safe-tag {
+  display: inline-block;
+  padding: 1px var(--s-8);
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: #fff;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.02em;
+}
+
+.ig-safe-hint {
+  margin-bottom: var(--s-16);
+}
+
+.ig-safe .ig-steps li::marker {
+  font-weight: var(--fw-bold);
+  color: var(--accent);
+}
+
+.ig-reassure {
+  margin: var(--s-16) 0 0;
+  padding-top: var(--s-12);
+  border-top: 1px solid var(--divider);
+  font-size: var(--fs-13);
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+
+.ig-tag.restore {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: var(--fw-medium);
+}
+
+/* The last resort: folded, muted, dashed. Opening it is a deliberate act. */
+.ig-last-resort {
+  border: 1px dashed var(--border-strong);
+  background: var(--surface);
+}
+
+.ig-last-resort summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-8) var(--s-12);
+  padding: var(--s-16) var(--s-24);
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-2);
+}
+
+.ig-last-resort summary::-webkit-details-marker {
+  display: none;
+}
+
+.ig-last-resort summary::before {
+  content: "+";
+  flex: none;
+  width: 20px;
+  height: 20px;
+  line-height: 18px;
+  text-align: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  font-size: var(--fs-14);
+  color: var(--text-muted);
+  align-self: center;
+}
+
+.ig-last-resort[open] summary::before {
+  content: "−";
+}
+
+.ig-last-resort[open] summary {
+  border-bottom: 1px solid var(--divider);
+}
+
+.ig-last-resort-tag {
+  padding: 1px var(--s-8);
+  border-radius: var(--r-pill);
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+}
+
+.ig-last-resort-title {
+  font-weight: var(--fw-medium);
+  font-size: var(--fs-14);
+}
+
+.ig-last-resort-hint {
+  flex-basis: 100%;
+  padding-inline-start: calc(20px + var(--s-12));
+  font-size: var(--fs-13);
+  color: var(--text-muted);
+}
+
+.ig-last-resort .card-body {
+  background: var(--bg);
+}
+
+.ig-last-resort .card-footer {
+  justify-content: space-between;
+}
+
+.ig-footer-note {
+  font-size: var(--fs-13);
+  color: var(--text-muted);
+}

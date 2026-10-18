@@ -87,9 +87,16 @@ Typical cause: `archive/` was restored from an older backup, a file was deleted,
 
 ### 4.3 Acknowledging a gap that cannot be restored
 
-This is the last resort, never the default. It does not restore anything. It records, permanently, that
-the owner has reviewed exactly the problems shown and that no backup completes them, and it moves the
-receipt counter past the highest number that has a file so that no number is ever used twice.
+This is the last resort, never the default, and it is **not a repair**: acknowledging a missing record
+is not the same as restoring it. It records, permanently, that the owner has reviewed exactly the
+problems shown and that no backup completes them, and it moves the receipt counter past the highest
+number that has a file so that no number is ever used twice. Nothing else changes.
+
+Take it only after a professional review: go over the gap with the accountant or tax adviser, and keep
+evidence of the missing receipts outside the app (the e-mails they were sent in, copies at the
+accountant's). The UI keeps this option folded at the bottom of the page, under "אפשרות חריגה", and
+requires a written reason plus three explicit confirmations (all backups checked, reviewed with a
+professional, consequences understood) before the final dialog, whose default button is cancel.
 
 Rules enforced by the server (`POST /api/integrity/acknowledge`):
 
@@ -118,6 +125,15 @@ they are and why their records are missing.
 Only if you are certain the backup is wrong (for example, it belongs to another installation): move the
 file out of `data/backups/` to a folder of your own. Do not delete it. The block lifts on the next
 check; any unrecorded files still have to be restored or acknowledged.
+
+### 4.5 Trying the procedure safely (recovery demo)
+
+`npm run demo:recovery` builds four throwaway data directories under `../receipt-app-recovery-demo/`
+with fictional receipts, each left in one inconsistent state, and serves them in demo mode on ports
+4501 (unrecorded files and a lost number), 4502 (a missing original), 4503 (a newer backup) and 4504
+(a gap already acknowledged). Each directory keeps the "lost" pieces under `_simulation/` with a
+README, so the restore steps above can be exercised by hand. `-- --reset` rebuilds them. Nothing in
+these directories is real, and demo mode refuses to open the real data directory.
 
 ## 5. Interrupted issues (automatic)
 

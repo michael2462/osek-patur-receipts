@@ -18,7 +18,9 @@ const monthOf = (path: string) => {
 
 /**
  * The state of the data directory (RECOVERY.md): what the startup check found, why issuing is blocked,
- * how to restore, and, as a last resort, the explicit acknowledgement of a gap that cannot be restored.
+ * and how to restore. Restoring from a backup is the one action the page recommends; the explicit
+ * acknowledgement of a gap that has no backup anywhere is kept at the bottom, folded, as a last resort
+ * that fixes nothing and is meant to be taken only after a professional review.
  */
 export function IntegrityPage() {
   const { integrity, setIntegrity, reload } = useIntegrity();
@@ -59,14 +61,16 @@ export function IntegrityPage() {
 
       <StatusCard integrity={integrity} />
 
+      {integrity.blocked && <SafeRecoveryCard integrity={integrity} />}
+
       {integrity.newerBackups.length > 0 && <NewerBackupsCard integrity={integrity} />}
       {integrity.unrecorded.length > 0 && <UnrecordedCard integrity={integrity} />}
       {integrity.problems.length > 0 && <ProblemsCard integrity={integrity} />}
 
-      <RecoveryStepsCard integrity={integrity} />
+      {!integrity.blocked && <GeneralAdviceCard />}
 
       {integrity.blocked && integrity.newerBackups.length === 0 && (
-        <AcknowledgeCard
+        <LastResortCard
           integrity={integrity}
           pendingUnrecorded={pendingUnrecorded.map((u) => u.path)}
           pendingOriginals={pendingProblems.map((p) => p.receiptId)}
@@ -88,8 +92,8 @@ function StatusCard({ integrity }: { integrity: IntegrityReport }) {
         <div>
           <h2>הפקת קבלות חסומה: הנתונים אינם עקביים</h2>
           <p>
-            שום קובץ לא הוזז, לא שונה ולא נמחק, ומספור הקבלות לא השתנה. ההפקה תתאפשר שוב רק אחרי שהנתונים ישוחזרו, או אחרי אישור
-            מפורש של הפער (ראו למטה).
+            שום קובץ לא הוזז, לא שונה ולא נמחק, ומספור הקבלות לא השתנה. כל הקבלות שכבר הופקו שמורות. ההפקה תתאפשר שוב אחרי
+            שהנתונים ישוחזרו מגיבוי לפי ההנחיות שלמטה.
           </p>
           <ul className="ig-reasons">
             {integrity.blockReasons.map((r) => (
@@ -105,8 +109,11 @@ function StatusCard({ integrity }: { integrity: IntegrityReport }) {
     return (
       <section className="ig-status acknowledged" role="status">
         <div>
-          <h2>הנתונים עקביים, עם פערים שאושרו במפורש</h2>
-          <p>רשומות או קבצים של קבלות שלא ניתן היה לשחזר אושרו ונרשמו לצמיתות (ראו למטה). הפקת קבלות פועלת.</p>
+          <h2>הנתונים עקביים, עם פערים שנרשמו במפורש</h2>
+          <p>
+            רשומות או קבצים של קבלות שלא ניתן היה לשחזר נרשמו לצמיתות כפער (ראו למטה). הקבלות האלה אינן מופיעות ברשימת
+            הקבלות ובסיכומים. הפקת קבלות פועלת.
+          </p>
         </div>
       </section>
     );
@@ -124,6 +131,81 @@ function StatusCard({ integrity }: { integrity: IntegrityReport }) {
   );
 }
 
+/** The one recommended action while blocked: restore the database and the archive together, from a backup. */
+function SafeRecoveryCard({ integrity }: { integrity: IntegrityReport }) {
+  const newerBackup = integrity.newerBackups[0];
+  const dbOlder = integrity.unrecorded.some((u) => !u.acknowledged) || newerBackup !== undefined;
+  const archiveOlder = integrity.problems.some((p) => !p.acknowledged);
+
+  return (
+    <section className="card ig-safe" aria-labelledby="ig-safe-title">
+      <div className="card-header">
+        <span className="ig-safe-tag">הפעולה הבטוחה</span>
+        <h2 id="ig-safe-title">מה לעשות עכשיו: לשחזר מגיבוי</h2>
+        <p>
+          מסד הנתונים <code className="ig-inline-code">app.db</code> ותיקיית הארכיון <code className="ig-inline-code">archive/</code> מתארים את
+          אותן קבלות משני צדדים, ולכן משחזרים אותם יחד, מאותו רגע. שחזור הוא הדרך היחידה שמחזירה את הרשומות החסרות.
+        </p>
+      </div>
+      <div className="card-body">
+        {newerBackup && (
+          <div className="notice notice-info ig-safe-hint" role="status">
+            <div>
+              <strong>נמצא הגיבוי שצריך לשחזר.</strong> הקובץ <span className="ig-path">backups/{newerBackup.file}</span> מכיל{" "}
+              {newerBackup.receiptCount} קבלות (עד מספר {newerBackup.highestNumber ?? "—"}), יותר ממסד הנתונים הנוכחי. זהו הקובץ לשלב 2.
+            </div>
+          </div>
+        )}
+        <ol className="ig-steps">
+          <li>
+            <strong>לסגור את האפליקציה</strong> ולהעתיק את תיקיית <code>data/</code> כולה, כפי שהיא עכשיו, לתיקייה אחרת. שום דבר לא נמחק
+            בשלב הזה, ואם משהו ישתבש אפשר לחזור לעותק הזה.
+          </li>
+          {dbOlder && (
+            <li>
+              <strong>לאתר את מסד הנתונים העדכני ביותר.</strong>{" "}
+              {newerBackup
+                ? `הגיבוי ${newerBackup.file} שצוין למעלה מכיל את הקבלות שחסרות במסד הנוכחי.`
+                : "לבדוק בתיקיית data/backups/ (גיבוי יומי אוטומטי) ובכל גיבוי חיצוני של התיקייה: גיבוי מתאים מכיר כל מספר קבלה שיש לו קובץ בארכיון."}{" "}
+              להעתיק אותו אל <code>data/app.db</code> (אחרי שהעותק הנוכחי נשמר בצד), ולמחוק קבצי <code>app.db-wal</code> ו־
+              <code>app.db-shm</code> ישנים אם קיימים.
+            </li>
+          )}
+          {archiveOlder && (
+            <li>
+              <strong>לשחזר את קובצי המקור החסרים</strong> מגיבוי של תיקיית <code>archive/</code>, לאותו נתיב בדיוק. האפליקציה מזהה קובץ
+              משוחזר לפי החתימה שנרשמה בהפקה, ולכן רק הקובץ המקורי יתקבל.
+            </li>
+          )}
+          <li>
+            <strong>להפעיל את האפליקציה</strong> ולחזור לעמוד הזה. אם הכול תקין, יוצג „הנתונים עקביים” וההפקה תתאפשר שוב מאליה.
+          </li>
+        </ol>
+        <p className="ig-reassure">
+          לא בטוחים איזה גיבוי מתאים? לעצור כאן ולהתייעץ עם רואה החשבון או עם מי שהתקין את התוכנה. כל עוד לא משחזרים דבר, שום
+          דבר לא משתנה, ואין שום לחץ זמן. הנוהל המלא באנגלית נמצא בקובץ <code className="ig-inline-code">RECOVERY.md</code> בתיקיית
+          האפליקציה.
+        </p>
+      </div>
+    </section>
+  );
+}
+
+function GeneralAdviceCard() {
+  return (
+    <section className="card">
+      <div className="card-header">
+        <h2>איך לגבות נכון</h2>
+        <p>
+          לגבות את תיקיית <code className="ig-inline-code">data/</code> כולה, כיחידה אחת: מסד הנתונים והארכיון יחד. הגיבויים האוטומטיים
+          בתיקיית <code className="ig-inline-code">data/backups/</code> מכילים את מסד הנתונים בלבד. הנוהל המלא נמצא בקובץ{" "}
+          <code className="ig-inline-code">RECOVERY.md</code>.
+        </p>
+      </div>
+    </section>
+  );
+}
+
 function NewerBackupsCard({ integrity }: { integrity: IntegrityReport }) {
   const { live } = integrity;
   return (
@@ -132,7 +214,8 @@ function NewerBackupsCard({ integrity }: { integrity: IntegrityReport }) {
         <h2>נמצא גיבוי עדכני יותר של מסד הנתונים</h2>
         <p>
           בתיקיית <code className="ig-inline-code">data/backups/</code> יש גיבוי שמכיל קבלות שמסד הנתונים הנוכחי אינו מכיר. זה הסימן
-          הברור ביותר שמסד נתונים ישן שוחזר. הפתרון הנכון הוא לשחזר את הגיבוי הזה, לא לאשר את הפער.
+          הברור ביותר שמסד נתונים ישן שוחזר. הפתרון הוא לשחזר את הגיבוי הזה. כל עוד הוא קיים, אי אפשר לרשום את הפער כבלתי ניתן
+          לשחזור, כי הוא כן ניתן לשחזור.
         </p>
       </div>
       <div className="card-body">
@@ -143,6 +226,7 @@ function NewerBackupsCard({ integrity }: { integrity: IntegrityReport }) {
               <th>קבלות</th>
               <th>מספר אחרון</th>
               <th>המספר הבא</th>
+              <th />
             </tr>
           </thead>
           <tbody>
@@ -151,6 +235,9 @@ function NewerBackupsCard({ integrity }: { integrity: IntegrityReport }) {
               <td className="num">{live.receiptCount}</td>
               <td className="num">{live.highestNumber ?? "—"}</td>
               <td className="num">{live.nextNumber}</td>
+              <td>
+                <span className="ig-tag pending">ישן מדי</span>
+              </td>
             </tr>
             {integrity.newerBackups.map((b) => (
               <tr key={b.file}>
@@ -160,6 +247,9 @@ function NewerBackupsCard({ integrity }: { integrity: IntegrityReport }) {
                 <td className="num">{b.receiptCount}</td>
                 <td className="num">{b.highestNumber ?? "—"}</td>
                 <td className="num">{b.nextNumber}</td>
+                <td>
+                  <span className="ig-tag restore">לשחזר את הקובץ הזה</span>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -200,7 +290,7 @@ function UnrecordedCard({ integrity }: { integrity: IntegrityReport }) {
                 <td>
                   {u.acknowledged ? (
                     <span className="ig-tag acked" title={u.acknowledged.reason}>
-                      אושר {formatDateTime(u.acknowledged.at)}
+                      נרשם כפער {formatDateTime(u.acknowledged.at)}
                     </span>
                   ) : (
                     <span className="ig-tag pending">רשומה חסרה</span>
@@ -258,7 +348,7 @@ function ProblemsCard({ integrity }: { integrity: IntegrityReport }) {
                 <td>
                   {p.acknowledged ? (
                     <span className="ig-tag acked" title={p.acknowledged.reason}>
-                      אושר {formatDateTime(p.acknowledged.at)}
+                      נרשם כפער {formatDateTime(p.acknowledged.at)}
                     </span>
                   ) : (
                     <span className="ig-tag pending">לא שוחזר</span>
@@ -273,56 +363,11 @@ function ProblemsCard({ integrity }: { integrity: IntegrityReport }) {
   );
 }
 
-function RecoveryStepsCard({ integrity }: { integrity: IntegrityReport }) {
-  const dbOlder = integrity.unrecorded.some((u) => !u.acknowledged) || integrity.newerBackups.length > 0;
-  const archiveOlder = integrity.problems.some((p) => !p.acknowledged);
-  return (
-    <section className="card">
-      <div className="card-header">
-        <h2>נוהל שחזור בטוח</h2>
-        <p>
-          הכלל: מסד הנתונים (<code className="ig-inline-code">app.db</code>) ותיקיית הארכיון (<code className="ig-inline-code">archive/</code>)
-          משוחזרים יחד, מאותו רגע. הנוהל המלא, באנגלית, נמצא בקובץ <code className="ig-inline-code">RECOVERY.md</code> בתיקיית
-          האפליקציה.
-        </p>
-      </div>
-      <div className="card-body">
-        <ol className="ig-steps">
-          <li>
-            <strong>לסגור את האפליקציה</strong> ולגבות את תיקיית <code>data/</code> כולה כפי שהיא עכשיו (העתקה לתיקייה אחרת). שום דבר לא
-            נמחק בשלב הזה.
-          </li>
-          {(dbOlder || !archiveOlder) && (
-            <li>
-              <strong>לאתר את מסד הנתונים העדכני ביותר.</strong>{" "}
-              {integrity.newerBackups.length > 0
-                ? `הגיבוי ${integrity.newerBackups[0]!.file} שלמעלה מכיל קבלות שחסרות במסד הנוכחי.`
-                : "לבדוק בתיקיית data/backups/ (גיבוי יומי אוטומטי) ובכל גיבוי חיצוני של התיקייה."}{" "}
-              הגיבוי המתאים מכיל רשומות לכל מספר קבלה שיש לו קובץ בארכיון. להעתיק אותו אל <code>data/app.db</code> (אחרי
-              שהעותק הנוכחי נשמר בצד), ולמחוק קבצי <code>app.db-wal</code> ו-<code>app.db-shm</code> ישנים אם קיימים.
-            </li>
-          )}
-          {(archiveOlder || !dbOlder) && (
-            <li>
-              <strong>לשחזר את קובצי המקור החסרים</strong> מגיבוי של תיקיית <code>archive/</code>, לאותו נתיב בדיוק. האפליקציה מזהה קובץ
-              משוחזר לפי החתימה שנרשמה בהפקה, ולכן רק הקובץ המקורי יתקבל.
-            </li>
-          )}
-          <li>
-            <strong>להפעיל את האפליקציה</strong> ולחזור לעמוד הזה. אם הכול תקין, יוצג „הנתונים עקביים” וההפקה תתאפשר שוב.
-          </li>
-          <li>
-            <strong>רק אם אין שום גיבוי מתאים:</strong> לאשר את הפער במפורש בטופס שלמטה. האישור נרשם לצמיתות עם הסיבה, ומספר הקבלה הבא
-            מתקדם אל מעבר למספר האחרון שיש לו קובץ, כדי שאף מספר לא ישמש פעמיים. הקבצים נשארים בארכיון, והקבלות ללא רשומה ימשיכו
-            להופיע בעמוד הזה כפער שאושר.
-          </li>
-        </ol>
-      </div>
-    </section>
-  );
-}
-
-function AcknowledgeCard({
+/**
+ * The last resort, folded by default: record permanently that a gap has no backup anywhere. It restores
+ * nothing; it only moves the counter past the highest number that has a file, so no number is reused.
+ */
+function LastResortCard({
   integrity,
   pendingUnrecorded,
   pendingOriginals,
@@ -336,6 +381,7 @@ function AcknowledgeCard({
   const { reload: reloadSettings } = useSettings();
   const [reason, setReason] = useState("");
   const [checkedBackups, setCheckedBackups] = useState(false);
+  const [checkedReviewed, setCheckedReviewed] = useState(false);
   const [checkedPermanent, setCheckedPermanent] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -345,7 +391,7 @@ function AcknowledgeCard({
   const highest = Math.max(0, ...numbersWithFile, ...integrity.missingNumbers);
   const target = highest + 1;
   const moves = target > integrity.live.nextNumber;
-  const ready = reason.trim().length >= 5 && checkedBackups && checkedPermanent;
+  const ready = reason.trim().length >= 5 && checkedBackups && checkedReviewed && checkedPermanent;
 
   async function apply() {
     setBusy(true);
@@ -370,15 +416,23 @@ function AcknowledgeCard({
   }
 
   return (
-    <section className="card">
-      <div className="card-header">
-        <h2>אישור מפורש של פער שלא ניתן לשחזר</h2>
-        <p>
-          צעד אחרון, לא ברירת מחדל. האישור אינו משחזר דבר: הוא רושם לצמיתות שהפערים שמוצגים בעמוד הזה נבדקו ולא ניתן לשחזרם,
-          ומשחרר את ההפקה. אפשר לאשר רק את הפערים המוצגים כעת, כולם יחד.
-        </p>
-      </div>
+    <details className="card ig-last-resort">
+      <summary>
+        <span className="ig-last-resort-tag">אפשרות חריגה</span>
+        <span className="ig-last-resort-title">רישום פער שאין לו שום גיבוי (צעד אחרון בלבד)</span>
+        <span className="ig-last-resort-hint">לא תיקון ולא שחזור. רק אחרי שכל הגיבויים נבדקו ואחרי התייעצות עם רואה החשבון.</span>
+      </summary>
+
       <div className="card-body ig-ack-form">
+        <div className="notice notice-warning" role="note">
+          <div>
+            <strong>הרישום אינו משחזר דבר.</strong> הוא קובע לצמיתות שהפערים שמוצגים בעמוד הזה נבדקו ושאין להם שום גיבוי. הרשומות
+            החסרות יישארו חסרות: הקבלות האלה לא ייכללו ברשימת הקבלות ולא בסיכומי ההכנסות, גם לצורכי דיווח. הדבר היחיד שמשתנה הוא
+            שמספר הקבלה הבא מתקדם אל מעבר למספר האחרון שיש לו קובץ, כדי שאף מספר לא ישמש פעמיים. לפני הרישום יש לעבור על הפער
+            עם רואה החשבון או יועץ המס, ולשמור תיעוד של הקבלות החסרות (למשל המייל שבו נשלחו ללקוח).
+          </div>
+        </div>
+
         <div className="ig-figures">
           <div>
             <div className="figure-label">קבצים ללא רשומה</div>
@@ -408,7 +462,7 @@ function AcknowledgeCard({
 
         <div className="field">
           <label htmlFor="ack-reason">
-            סיבה <span className="required">*</span>
+            מה קרה, ואיפה הקבלות החסרות <span className="required">*</span>
           </label>
           <textarea
             id="ack-reason"
@@ -417,9 +471,9 @@ function AcknowledgeCard({
             maxLength={1000}
             value={reason}
             onChange={(e) => (setReason(e.target.value), setError(null))}
-            placeholder="למשל: הדיסק הוחלף ב־12/10 והגיבוי האחרון של מסד הנתונים הוא מ־10/10; הקבלות 800012–800014 נמסרו ללקוחות במייל."
+            placeholder="למשל: הדיסק הוחלף ב־12/10 והגיבוי האחרון של מסד הנתונים הוא מ־10/10; הקבלות 800012–800014 נמסרו ללקוחות במייל, והעתקים נשמרו אצל רואה החשבון."
           />
-          <span className="field-hint">נרשם לצמיתות ביומן הביקורת, לצד הפערים שאושרו.</span>
+          <span className="field-hint">נרשם לצמיתות ביומן הביקורת, לצד הפערים שנרשמו.</span>
         </div>
 
         <label className="ig-check">
@@ -430,9 +484,13 @@ function AcknowledgeCard({
           </span>
         </label>
         <label className="ig-check">
+          <input type="checkbox" checked={checkedReviewed} onChange={(e) => setCheckedReviewed(e.target.checked)} />
+          <span>הפער נבדק עם רואה החשבון או עם איש מקצוע אחר, ויש לי תיעוד של הקבלות החסרות מחוץ לאפליקציה.</span>
+        </label>
+        <label className="ig-check">
           <input type="checkbox" checked={checkedPermanent} onChange={(e) => setCheckedPermanent(e.target.checked)} />
           <span>
-            אני מבין/ה שהרשומות החסרות לא ישוחזרו על ידי האישור, שהקבלות האלה לא ייכללו בסיכומים
+            אני מבין/ה שהרישום אינו משחזר את הרשומות החסרות, שהקבלות האלה לא ייכללו בסיכומים
             {moves ? `, ושמספר הקבלה הבא יתקדם ל־${target} באופן בלתי הפיך` : ""}.
           </span>
         </label>
@@ -444,28 +502,33 @@ function AcknowledgeCard({
         )}
       </div>
       <div className="card-footer">
+        <span className="ig-footer-note">כל התיבות והסיבה נדרשות. הפעולה נרשמת לצמיתות.</span>
         <button type="button" className="btn btn-danger" disabled={!ready || busy} onClick={() => setConfirming(true)}>
-          אישור הפער ושחרור ההפקה…
+          רישום הפער לצמיתות ושחרור ההפקה…
         </button>
       </div>
 
       <ConfirmDialog
         open={confirming}
-        title="לאשר את הפער בנתונים?"
-        confirmLabel="כן, לאשר ולרשום לצמיתות"
+        title="לרשום את הפער לצמיתות?"
+        confirmLabel="כן, לרשום לצמיתות"
+        danger
         busy={busy}
         onConfirm={apply}
         onCancel={() => setConfirming(false)}
       >
+        <p>
+          <strong>הפעולה אינה משחזרת את הרשומות החסרות.</strong> אם קיים גיבוי כלשהו, יש לבטל ולשחזר אותו במקום.
+        </p>
         {pendingUnrecorded.length > 0 && (
           <p>
             {pendingUnrecorded.length === 1 ? "קובץ קבלה אחד" : `${pendingUnrecorded.length} קובצי קבלות`} ללא רשומה (מספרים{" "}
-            {numbersWithFile.join(", ")}) יירשמו כפער שאושר. הקבצים לא יוזזו ולא ישונו.
+            {numbersWithFile.join(", ")}) יירשמו כפער. הקבצים לא יוזזו ולא ישונו, והקבלות לא ייכללו בסיכומים.
           </p>
         )}
         {integrity.missingNumbers.length > 0 && <p>המספרים {integrity.missingNumbers.join(", ")} יירשמו כמספרים שאבדו: אין להם רשומה ואין קובץ.</p>}
         {pendingOriginals.length > 0 && (
-          <p>{pendingOriginals.length === 1 ? "קבלה אחת" : `${pendingOriginals.length} קבלות`} שקובץ המקור שלהן חסר או שונה יירשמו כפער שאושר. ההורדה שלהן תישאר חסומה.</p>
+          <p>{pendingOriginals.length === 1 ? "קבלה אחת" : `${pendingOriginals.length} קבלות`} שקובץ המקור שלהן חסר או שונה יירשמו כפער. ההורדה שלהן תישאר חסומה.</p>
         )}
         {moves && (
           <p>
@@ -473,9 +536,9 @@ function AcknowledgeCard({
             להחזיר את המספור לאחור.
           </p>
         )}
-        <p>הפעולה נרשמת לצמיתות ואינה ניתנת לביטול.</p>
+        <p>הרישום נשמר לצמיתות ביומן הביקורת ואינו ניתן לביטול.</p>
       </ConfirmDialog>
-    </section>
+    </details>
   );
 }
 
@@ -483,15 +546,15 @@ function AcknowledgementsCard({ integrity }: { integrity: IntegrityReport }) {
   return (
     <section className="card">
       <div className="card-header">
-        <h2>פערים שאושרו</h2>
-        <p>רשומות לצמיתות. כל אישור מופיע גם ביומן הביקורת.</p>
+        <h2>פערים שנרשמו</h2>
+        <p>רישומים לצמיתות של פערים שלא ניתן היה לשחזר. כל רישום מופיע גם ביומן הביקורת.</p>
       </div>
       <div className="card-body">
         <table className="ig-table">
           <thead>
             <tr>
               <th>מועד</th>
-              <th>סיבה</th>
+              <th>מה קרה</th>
               <th>קבצים ללא רשומה</th>
               <th>מספרים שאבדו</th>
               <th>קובצי מקור</th>

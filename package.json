@@ -15,7 +15,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "pdf:samples": "tsx tests/render-samples.ts",
-    "demo": "cross-env NODE_ENV=production APP_MODE=demo DATA_DIR=../receipt-app-demo-data PORT=4400 tsx server/index.ts"
+    "demo": "cross-env NODE_ENV=production APP_MODE=demo DATA_DIR=../receipt-app-demo-data PORT=4400 tsx server/index.ts",
+    "demo:recovery": "tsx scripts/recovery-demo.ts"
   },
   "engines": {
     "node": ">=22"
