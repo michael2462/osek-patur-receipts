@@ -464,6 +464,7 @@ describe("preview and check", () => {
       paymentMethod: "bank_transfer",
       nextNumber: 800005,
       warnings: [],
+      hours: null,
     });
     await issue(form());
     const second = (await t.app.inject({ method: "POST", url: "/api/receipts/check", payload: form({ paymentDate: daysAgo(4) }) })).json();

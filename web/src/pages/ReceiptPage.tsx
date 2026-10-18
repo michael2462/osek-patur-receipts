@@ -3,9 +3,10 @@ import { Link, useLocation, useParams } from "react-router-dom";
 import type { Receipt } from "../../../shared/api-types";
 import { formatDate, formatDateTime, formatMoney } from "../../../shared/format";
 import { PAYMENT_METHOD_DEFS, paymentDetailSegments } from "../../../shared/payment-methods";
-import { monthLabel } from "../../../shared/hours";
+import { formatHours, monthLabel } from "../../../shared/hours";
 import { api, ApiFailure, receiptPdfUrl } from "../api";
 import { DownloadIcon, OpenIcon } from "../components/ArchiveTable";
+import "./NewReceiptPage.css"; // the nr-hours-* table, shared with the new-receipt form
 
 export function ReceiptPage() {
   const { id } = useParams();
@@ -124,6 +125,8 @@ export function ReceiptPage() {
         </dl>
       </section>
 
+      {receipt.workEntries.length > 0 && <BilledHours receipt={receipt} />}
+
       <section className="card">
         <div className="card-body original-file">
           <div className="original-file-name">
@@ -152,6 +155,86 @@ export function ReceiptPage() {
         </div>
       </section>
     </div>
+  );
+}
+
+/**
+ * The hours this receipt billed (I12): the snapshot taken at issue, which later edits never change.
+ * Links back to the Hours page at the customer and the (first) month of the entries.
+ */
+function BilledHours({ receipt }: { receipt: Receipt }) {
+  const lines = receipt.workEntries;
+  const minutes = lines.reduce((sum, l) => sum + l.minutes, 0);
+  const value = lines.reduce((sum, l) => sum + l.amountAgorot, 0);
+  const month = lines[0]!.workDate.slice(0, 7);
+  return (
+    <section className="card nr-hours-card" aria-labelledby="billed-hours-title">
+      <div className="card-header">
+        <h2 id="billed-hours-title">שעות שחויבו בקבלה זו</h2>
+        <p>
+          {lines.length} רישומים · <bdi>{formatHours(minutes)}</bdi> שעות · <bdi dir="ltr">{formatMoney(value)}</bdi>
+          {value !== receipt.amountAgorot && <> · סכום הקבלה שונה משווי השעות</>}
+          {receipt.status === "cancelled" && <> · הקבלה בוטלה, ולכן השעות חופשיות לחיוב מחדש</>}
+        </p>
+      </div>
+      <div className="card-body">
+        <table className="nr-hours-table">
+          <thead>
+            <tr>
+              <th scope="col">תאריך</th>
+              <th scope="col" className="nr-hours-desc">
+                תיאור
+              </th>
+              <th scope="col" className="num">
+                שעות
+              </th>
+              <th scope="col" className="num nr-hours-rate">
+                תעריף
+              </th>
+              <th scope="col" className="num">
+                סכום
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map((l) => (
+              <tr key={l.workEntryId}>
+                <td>
+                  <bdi>{formatDate(l.workDate)}</bdi>
+                </td>
+                <td className="nr-hours-desc">{l.description ? <bdi>{l.description}</bdi> : <span className="muted">—</span>}</td>
+                <td className="num">
+                  <bdi>{formatHours(l.minutes)}</bdi>
+                </td>
+                <td className="num nr-hours-rate">
+                  <bdi dir="ltr">{formatMoney(l.hourlyRateAgorot)}</bdi>
+                </td>
+                <td className="num">
+                  <bdi dir="ltr">{formatMoney(l.amountAgorot)}</bdi>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <th scope="row">סה״כ</th>
+              <td className="nr-hours-desc" />
+              <td className="num">
+                <bdi>{formatHours(minutes)}</bdi>
+              </td>
+              <td className="nr-hours-rate" />
+              <td className="num">
+                <bdi dir="ltr">{formatMoney(value)}</bdi>
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <div className="card-footer card-footer-note nr-hours-card-foot">
+        <span>הערכים הם כפי שנרשמו בהפקה; עריכת רישום אחרי ביטול הקבלה לא משנה אותם.</span>
+        <Link to={`/hours?customer=${receipt.customerId}&month=${month}`}>לשעות של {receipt.customerName} · {monthLabel(month)}</Link>
+      </div>
+    </section>
   );
 }
 

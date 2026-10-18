@@ -14,6 +14,7 @@ import {
   readReceiptPdf,
 } from "../domain/receipts.js";
 import { DomainError } from "../domain/errors.js";
+import { hoursDraft, parseIdList } from "../domain/hours-billing.js";
 import { getReceiptArchive, parseArchiveQuery } from "../domain/receipt-archive.js";
 import type { IntegrityMonitor } from "../domain/issue-recovery.js";
 
@@ -57,6 +58,14 @@ export function receiptRoutes(
   app.get<{ Querystring: { customerId?: string } }>("/api/receipts/last-payment", async (req) => {
     const id = Number(req.query.customerId);
     return Number.isSafeInteger(id) && id > 0 ? lastPaymentFor(db, id) : null;
+  });
+
+  // The prefill for a receipt built from selected hours (Step 7): the lines that can be billed, the
+  // ones that can't with their reason, totals and a suggested description. Nothing is stored.
+  app.get<{ Querystring: { customerId?: string; ids?: string } }>("/api/receipts/hours-draft", async (req) => {
+    const customerId = Number(req.query.customerId);
+    if (!Number.isSafeInteger(customerId) || customerId <= 0) throw new DomainError("not_found", "הלקוח לא נמצא.", 404);
+    return hoursDraft(db, customerId, parseIdList(req.query.ids));
   });
 
   // Validation, warnings and the summary shown in the confirmation dialog.

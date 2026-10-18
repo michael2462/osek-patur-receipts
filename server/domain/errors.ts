@@ -25,6 +25,11 @@ const TRIGGER_MESSAGES: [RegExp, string][] = [
   [/customer is archived/, "הלקוח בארכיון. יש להחזיר אותו מהארכיון כדי לרשום לו שעות."],
   [/work entry is billed on an issued receipt/, "הרישום כלול בקבלה שהופקה ולכן נעול."],
   [/work entry has been billed/, "הרישום הופיע בקבלה ולכן אי אפשר למחוק אותו."],
+  // receipt_work_entries (I12): hours are billed at most once, on their own customer's live receipt.
+  [/work entry is already billed on an issued receipt/, "רישום השעות כבר חויב בקבלה שהופקה, ולכן אי אפשר לחייב אותו שוב. הקבלה לא הופקה."],
+  [/work entry belongs to a different customer/, "רישום השעות שייך ללקוח אחר ולכן אי אפשר לחייב אותו בקבלה זו. הקבלה לא הופקה."],
+  [/cannot bill hours on a cancelled receipt/, "אי אפשר לחייב שעות בקבלה שבוטלה."],
+  [/billing links are immutable|billing links cannot be deleted/, "הקישור בין שעות לקבלה נשמר לצמיתות ואינו ניתן לשינוי."],
   [/archive instead/, "ללקוח יש קבלות או שעות עבודה, ולכן אי אפשר למחוק אותו. אפשר להעביר אותו לארכיון."],
 ];
 

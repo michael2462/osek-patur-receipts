@@ -8,6 +8,7 @@ import type {
   CustomerInput,
   CustomerMatch,
   CustomerStatusFilter,
+  HoursDraft,
   IntegrityReport,
   IssueResult,
   LastPayment,
@@ -129,6 +130,9 @@ export const api = {
   issueReceipt: (input: ReceiptInput) => request<IssueResult>("POST", "/api/receipts", input),
   lastPayment: (customerId: number) =>
     request<LastPayment | null>("GET", `/api/receipts/last-payment?customerId=${customerId}`),
+  /** The prefill for a receipt built from hours: billable lines, problems, totals, suggested description. */
+  hoursDraft: (customerId: number, ids: number[]) =>
+    request<HoursDraft>("GET", `/api/receipts/hours-draft?customerId=${customerId}&ids=${ids.join(",")}`),
 };
 
 /** The archive query as a query string; unset values are left out so the server applies its defaults. */

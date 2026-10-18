@@ -471,3 +471,134 @@ textarea.input.nr-textarea {
     box-shadow: 0 -6px 18px rgba(12, 12, 12, 0.06);
   }
 }
+
+/* ---------- Hours billed by this receipt (Step 7) ---------- */
+
+.nr-hours .nr-section-head {
+  align-items: center;
+}
+
+.nr-hours-detach {
+  margin-inline-start: auto;
+  font-size: var(--fs-13);
+  text-decoration: none;
+}
+
+.nr-hours-detach:hover {
+  text-decoration: underline;
+}
+
+.nr-hours-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-13);
+  font-variant-numeric: tabular-nums;
+}
+
+.nr-hours-table th,
+.nr-hours-table td {
+  padding: 6px var(--s-8);
+  text-align: start;
+  vertical-align: top;
+  border-bottom: 1px solid var(--divider);
+}
+
+.nr-hours-table thead th {
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+  color: var(--text-muted);
+}
+
+.nr-hours-table tbody td {
+  color: var(--text-2);
+}
+
+.nr-hours-table .nr-hours-desc {
+  overflow-wrap: anywhere;
+}
+
+.nr-hours-table .num {
+  text-align: end;
+  white-space: nowrap;
+}
+
+.nr-hours-table tfoot th,
+.nr-hours-table tfoot td {
+  border-bottom: none;
+  font-weight: var(--fw-bold);
+  color: var(--text);
+}
+
+.nr-hours-notice {
+  margin-top: var(--s-12);
+  padding: var(--s-8) var(--s-12);
+  font-size: var(--fs-13);
+}
+
+.nr-hours-foot {
+  margin-top: var(--s-8);
+}
+
+.nr-hours-diff dd {
+  color: var(--text);
+  font-weight: var(--fw-medium);
+}
+
+/* The explicit confirmation in the issue dialog when the amount differs from the hours value. */
+.nr-hours-accept {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-8);
+  margin-top: var(--s-12);
+  padding: var(--s-12);
+  border: var(--hairline);
+  border-radius: var(--r-10);
+  background: var(--surface);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.nr-hours-accept input {
+  margin-top: 4px;
+  flex: none;
+}
+
+/* The hours card on an issued receipt (ReceiptPage) shares the table and adds a footer line. */
+.nr-hours-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s-8) var(--s-16);
+  font-size: var(--fs-13);
+}
+
+@container nr-form (max-width: 600px) {
+  .nr-hours-table .nr-hours-desc {
+    display: none;
+  }
+}
+
+@container nr-form (max-width: 420px) {
+  .nr-hours-table .nr-hours-rate {
+    display: none;
+  }
+
+  .nr-hours-table th,
+  .nr-hours-table td {
+    padding-inline: var(--s-4);
+  }
+}
+
+/* The receipt page has no container; the same columns give way by viewport width there. */
+@media (max-width: 640px) {
+  .nr-hours-card .nr-hours-desc {
+    display: none;
+  }
+}
+
+@media (max-width: 420px) {
+  .nr-hours-card .nr-hours-rate {
+    display: none;
+  }
+}
