@@ -1,0 +1,309 @@
+/* Hours page: the "create a receipt from hours" call to action and the billing-selection mode.
+   Everything here is prefixed hb- (hours billing). Shared pieces (.card, .list, .btn, .badge) stay in components.css. */
+
+/* ---------- Call to action (normal mode, one customer selected) ---------- */
+
+.hb-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-16);
+  padding: var(--s-16) var(--s-24);
+  border: 1px solid #c7d7fb;
+  border-radius: var(--r-14);
+  background: var(--accent-soft);
+}
+
+.hb-cta-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hb-cta-title {
+  font-weight: var(--fw-medium);
+  color: var(--text);
+}
+
+.hb-cta-line {
+  font-size: var(--fs-14);
+  color: var(--text-2);
+}
+
+.hb-cta-reason {
+  font-size: var(--fs-13);
+  color: var(--text-muted);
+}
+
+.hb-cta .btn {
+  flex-shrink: 0;
+}
+
+/* ---------- Selection panel ---------- */
+
+.hb-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-16);
+}
+
+.hb-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-8) var(--s-16);
+  padding: var(--s-12) var(--s-24);
+  border-top: 1px solid var(--divider);
+  background: var(--surface);
+  font-size: var(--fs-14);
+}
+
+.hb-count {
+  font-size: var(--fs-13);
+}
+
+.hb-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-8);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+}
+
+.hb-check,
+.hb-check-slot {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.hb-check {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.hb-check:disabled {
+  cursor: not-allowed;
+}
+
+.hb-list {
+  border-top: 1px solid var(--divider);
+}
+
+/* Rows are a grid: checkbox | date | description | figures. The list-row flex rules are overridden. */
+.hb-list .hb-row {
+  display: grid;
+  grid-template-columns: 18px 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s-12) var(--s-16);
+  width: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+
+.hb-list .hb-row.is-locked {
+  cursor: default;
+  color: var(--text-muted);
+}
+
+.hb-list .hb-row.is-locked:hover {
+  background: none;
+}
+
+.hb-list .hb-row.is-locked .list-title {
+  color: var(--text-muted);
+}
+
+.hb-list .hb-row.is-checked {
+  background: var(--accent-soft);
+}
+
+.hb-list .hb-row.is-checked:hover {
+  background: #dfe8fc;
+}
+
+.hb-list .hb-row.is-unrated .list-title {
+  color: var(--text-2);
+}
+
+.hb-list .hb-row:has(.hb-check:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.hb-list .hb-check:focus-visible {
+  outline: none;
+}
+
+.hb-note {
+  font-size: var(--fs-13);
+  color: var(--warning);
+}
+
+.hb-figures {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-16);
+  font-size: var(--fs-14);
+  color: var(--text-2);
+}
+
+.hb-fig {
+  white-space: nowrap;
+}
+
+.hb-amount {
+  min-width: 96px;
+  text-align: end;
+  font-weight: var(--fw-medium);
+  color: var(--text);
+}
+
+.is-locked .hb-amount {
+  color: var(--text-muted);
+  font-weight: var(--fw-regular);
+}
+
+.hb-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+/* ---------- Selection summary (docks at the bottom while the list scrolls) ---------- */
+
+.hb-summary {
+  position: sticky;
+  bottom: var(--s-16);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s-12) var(--s-24);
+  padding: var(--s-12) var(--s-24);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-14);
+  background: var(--bg);
+  box-shadow: 0 8px 24px rgba(12, 12, 12, 0.1);
+}
+
+.hb-summary-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-24);
+  margin: 0;
+}
+
+.hb-summary-figures > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.hb-summary-figures dt {
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+}
+
+.hb-summary-figures dd {
+  margin: 0;
+  font-size: var(--fs-20);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.hb-unit {
+  font-size: var(--fs-14);
+  font-weight: var(--fw-regular);
+  color: var(--text-muted);
+}
+
+.hb-summary-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  margin-inline-start: auto;
+}
+
+/* ---------- Customer card ---------- */
+
+.hb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s-8);
+}
+
+/* ---------- Small screens ---------- */
+
+@media (max-width: 640px) {
+  .hb-cta {
+    flex-direction: column;
+    align-items: stretch;
+    padding: var(--s-16);
+  }
+
+  .hb-cta .btn {
+    width: 100%;
+  }
+
+  .hb-toolbar {
+    padding: var(--s-12) var(--s-16);
+  }
+
+  /* checkbox | date | description on the first line; the figures wrap underneath the text */
+  .hb-list .hb-row {
+    grid-template-columns: 18px 44px minmax(0, 1fr);
+    align-items: start;
+    row-gap: var(--s-8);
+  }
+
+  .hb-list .hb-row .hb-check,
+  .hb-list .hb-row .hb-check-slot {
+    margin-top: 2px;
+  }
+
+  .hb-figures {
+    grid-column: 3 / -1;
+    justify-content: flex-start;
+  }
+
+  .hb-amount {
+    min-width: 0;
+  }
+
+  .hb-summary {
+    bottom: 0;
+    margin-inline: calc(-1 * var(--s-16));
+    border-radius: var(--r-14) var(--r-14) 0 0;
+    border-bottom: none;
+    padding: var(--s-12) var(--s-16);
+    padding-bottom: max(var(--s-12), env(safe-area-inset-bottom));
+  }
+
+  .hb-summary-figures {
+    width: 100%;
+    justify-content: space-between;
+    gap: var(--s-4) var(--s-16);
+  }
+
+  .hb-summary-figures dd {
+    font-size: var(--fs-16);
+  }
+
+  .hb-summary-actions {
+    width: 100%;
+    margin-inline-start: 0;
+  }
+
+  .hb-summary-actions .btn-primary {
+    flex: 1;
+  }
+}
