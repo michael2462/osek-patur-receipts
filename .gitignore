@@ -31,3 +31,6 @@ receipt-template-spec.md
 receipt-data-model.md
 receipt-field-matrix.csv
 receipt-search-report*.txt
+
+# Claude Code local state (agent worktrees, local settings)
+.claude/
