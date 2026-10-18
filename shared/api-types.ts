@@ -174,6 +174,59 @@ export interface ReceiptInput {
   description: string | null;
   /** Private; never printed. */
   internalNote: string | null;
+  /**
+   * Unbilled, rated work entries of `customerId` to mark as billed by this receipt (I12). Each is
+   * billed at most once; the receipt stores a snapshot of every line. Omit or [] for a receipt
+   * that isn't built from hours.
+   */
+  workEntryIds?: number[];
+  /**
+   * Required at issue when `amountAgorot` differs from the value of the selected hours: the user
+   * confirmed explicitly that every selected entry is still marked as fully billed.
+   */
+  acceptHoursDifference?: boolean;
+}
+
+/** One work entry as billed (or about to be billed) on a receipt: the snapshot that goes on the link. */
+export interface ReceiptHoursLine {
+  workEntryId: number;
+  workDate: string;
+  minutes: number;
+  hourlyRateAgorot: number;
+  /** entryAmountAgorot(minutes, rate): round half-up of minutes × rate / 60. */
+  amountAgorot: number;
+  description: string | null;
+}
+
+/** The hours attached to a receipt being checked: what will be linked, and how it compares with the amount. */
+export interface ReceiptHours {
+  entries: ReceiptHoursLine[];
+  entryCount: number;
+  minutes: number;
+  /** Sum of the per-entry amounts. */
+  amountAgorot: number;
+  /** entered amount − hours value (0 when equal) */
+  differenceAgorot: number;
+  /** 'YYYY-MM' when every entry is in the same month, else null. */
+  month: string | null;
+  suggestedDescription: string;
+}
+
+/**
+ * GET /api/receipts/hours-draft: the prefill for a receipt built from selected hours. Entries that
+ * can't be billed are reported in `problems` and left out of the lines and totals.
+ */
+export interface HoursDraft {
+  customerId: number;
+  customerName: string;
+  entries: ReceiptHoursLine[];
+  entryCount: number;
+  minutes: number;
+  amountAgorot: number;
+  month: string | null;
+  /** "<description>, <month>, <hours> שעות", e.g. "אימוני קרוספיט, ספטמבר 2026, 32 שעות". */
+  suggestedDescription: string;
+  problems: { workEntryId: number; reason: string }[];
 }
 
 /** Business details as printed on an issued receipt (I11). */
@@ -199,6 +252,8 @@ export interface ReceiptCheck {
   /** The number the next issue will take (informational; assigned only at issue). */
   nextNumber: number;
   warnings: string[];
+  /** The hours that will be marked as billed; null when the form sent no work entries. */
+  hours: ReceiptHours | null;
 }
 
 export type ReceiptStatus = "issued" | "cancelled";
@@ -229,6 +284,8 @@ export interface Receipt extends ReceiptSummary {
   internalNote: string | null;
   pdfFileName: string;
   pdfSha256: string;
+  /** The hours billed on this receipt, as snapshotted at issue (I12); [] for a receipt without hours. */
+  workEntries: ReceiptHoursLine[];
 }
 
 export interface IssueResult {

@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import type { Customer, ReceiptCheck, ReceiptInput } from "../../../shared/api-types";
+import type { Customer, HoursDraft, ReceiptCheck, ReceiptInput } from "../../../shared/api-types";
 import { formatDate, formatMoney, parseMoney, todayInIsrael } from "../../../shared/format";
+import { formatHours } from "../../../shared/hours";
 import {
   DEFAULT_PAYMENT_METHOD,
   PAYMENT_METHOD_DEFS,
@@ -29,12 +30,25 @@ const EMPTY_PAYMENT: PaymentValues = { bank_code: "", branch: "", account_number
 /** 3200 → "3,200.00": the amount field shows what will be printed once the user leaves it. */
 const amountText = (agorot: number) => formatMoney(agorot).replace("₪ ", "");
 
+/** "?hours=12,15,16" from the Hours page → [12, 15, 16]; null when absent or unusable. */
+function hoursParam(raw: string | null): number[] | null {
+  if (!raw) return null;
+  const ids = [...new Set(raw.split(",").map((s) => Number(s.trim())).filter((n) => Number.isSafeInteger(n) && n > 0))];
+  return ids.length ? ids : null;
+}
+
+/** "הסכום נמוך ב־₪ 120.00 משווי השעות" / "גבוה ב־…", for the summary and the dialog. */
+function differenceText(amountAgorot: number, hoursAgorot: number): string {
+  const gap = formatMoney(Math.abs(amountAgorot - hoursAgorot));
+  return amountAgorot < hoursAgorot ? `הסכום נמוך ב־${gap} משווי השעות` : `הסכום גבוה ב־${gap} משווי השעות`;
+}
+
 export function NewReceiptPage() {
   const { settings } = useSettings();
   const integrity = useIntegrity();
   const navigate = useNavigate();
-  const [params] = useSearchParams();
-  const ids = { customer: useId(), amount: useId(), description: useId(), note: useId(), payment: useId() };
+  const [params, setParams] = useSearchParams();
+  const ids = { customer: useId(), amount: useId(), description: useId(), note: useId(), payment: useId(), hours: useId() };
   const today = todayInIsrael();
 
   // One token per form session: a retry after a lost response can never issue twice (I8).
@@ -59,6 +73,16 @@ export function NewReceiptPage() {
   const [internalNote, setInternalNote] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
 
+  // Hours attached from the Hours page (Step 7): the ids from the URL, and the server's draft for
+  // them. Only the draft's billable entries are ever sent; the problems are shown, not sent.
+  const [hoursIds, setHoursIds] = useState<number[] | null>(() => hoursParam(params.get("hours")));
+  const [draft, setDraft] = useState<HoursDraft | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const [descriptionSuggested, setDescriptionSuggested] = useState(false);
+  const hoursAttached = hoursIds !== null;
+  // Set when the hours were taken off while a draft request was in flight: its answer is then dropped.
+  const hoursDetached = useRef(false);
+
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"preview" | "check" | "issue" | null>(null);
@@ -76,12 +100,60 @@ export function NewReceiptPage() {
         setCustomers(list);
         // A preset customer that isn't active (archived, deleted, a bad link) is not selected.
         const preset = customerId !== null && list.some((c) => c.id === customerId);
-        if (!preset) setCustomerId(null);
+        if (!preset) {
+          setCustomerId(null);
+          // Hours can only be billed to their own, active customer; without one they can't be attached.
+          if (hoursIds) {
+            detachHours();
+            setFormError("השעות מהקישור לא צורפו: הלקוח שלהן אינו פעיל או שהקישור חסר לקוח.");
+          }
+        }
         // Start where the typing starts: the customer, or the amount when the customer is preset.
         requestAnimationFrame(() => (preset ? amountRef.current : customerRef.current)?.focus());
       })
       .catch((e: ApiFailure) => setFormError(e.message));
   }, []); // once, on mount: customerId here is only the initial value
+
+  // The draft for the attached hours: lines, problems, totals and a suggested description. On mount it
+  // prefills the amount and the description (both stay editable); after a refusal it only refreshes
+  // the list, so what the user typed is kept.
+  async function loadDraft(prefill: boolean) {
+    if (!hoursIds || customerId === null) return;
+    try {
+      const d = await api.hoursDraft(customerId, hoursIds);
+      if (hoursDetached.current) return;
+      setDraft(d);
+      setDraftError(null);
+      if (prefill && d.entries.length) {
+        setAmount(amountText(d.amountAgorot));
+        setDescription(d.suggestedDescription);
+        setDescriptionSuggested(true);
+      }
+    } catch (err) {
+      const e = err as ApiFailure;
+      setDraftError(e.message);
+    }
+  }
+
+  useEffect(() => {
+    void loadDraft(true);
+  }, []); // once, on mount: later refreshes are explicit (loadDraft(false))
+
+  /** Takes the hours off the form: the customer unlocks and nothing is marked as billed. The amount and description stay as they are. */
+  function detachHours() {
+    hoursDetached.current = true;
+    setHoursIds(null);
+    setDraft(null);
+    setDraftError(null);
+    setDescriptionSuggested(false);
+    setParams(
+      (p) => {
+        p.delete("hours");
+        return p;
+      },
+      { replace: true },
+    );
+  }
 
   // Offer the customer's last payment details (method, bank, branch, account; never the reference),
   // unless the payment section was already filled in by hand.
@@ -115,6 +187,11 @@ export function NewReceiptPage() {
   const amountValid = amountAgorot !== null && amountAgorot > 0;
   const fields = PAYMENT_METHOD_DEFS[method].fields;
   const customer = customers?.find((c) => c.id === customerId) ?? null;
+  // The entries that will be sent and marked as billed: the draft's billable lines, never the problems.
+  const hoursLines = hoursAttached && draft ? draft.entries : [];
+  const hoursValue = hoursLines.reduce((sum, l) => sum + l.amountAgorot, 0);
+  const hoursMinutes = hoursLines.reduce((sum, l) => sum + l.minutes, 0);
+  const hoursDiffer = hoursLines.length > 0 && amountValid && amountAgorot !== hoursValue;
   const clear = (key: string) => (setErrors((x) => ({ ...x, [key]: "" })), setFormError(null));
   /** aria-describedby from the ids that are present. */
   const describe = (...list: (string | false | undefined)[]) => list.filter(Boolean).join(" ") || undefined;
@@ -144,6 +221,7 @@ export function NewReceiptPage() {
       paymentReference: value("payment_reference"),
       description: description.trim() || null,
       internalNote: internalNote.trim() || null,
+      workEntryIds: hoursLines.map((l) => l.workEntryId),
     };
   }
 
@@ -166,6 +244,8 @@ export function NewReceiptPage() {
     setErrors(e.body?.fields ?? {});
     setFormError(e.message);
     focusFirstInvalid();
+    // An entry was billed, moved or deleted meanwhile: show the list as it really is now.
+    if (e.status === 409 && e.body?.error?.startsWith("hours_")) void loadDraft(false);
   }
 
   async function preview() {
@@ -199,12 +279,15 @@ export function NewReceiptPage() {
     }
   }
 
-  async function issue() {
+  /** `acceptDifference`: the dialog's checkbox, ticked only when the amount differs from the hours value. */
+  async function issue(acceptDifference: boolean) {
     if (issuing.current) return;
     issuing.current = true;
     setBusy("issue");
     try {
-      const { receipt, replayed } = await api.issueReceipt({ ...input(), issueToken });
+      const payload: ReceiptInput = { ...input(), issueToken };
+      if (hoursLines.length) payload.acceptHoursDifference = acceptDifference;
+      const { receipt, replayed } = await api.issueReceipt(payload);
       navigate(`/receipts/${receipt.id}`, { replace: true, state: { issued: true, replayed } });
     } catch (err) {
       const e = err as ApiFailure;
@@ -268,7 +351,11 @@ export function NewReceiptPage() {
   const noteErrorId = `${ids.note}-error`;
   const paymentTitleId = `${ids.payment}-title`;
   const paymentNoteId = `${ids.payment}-note`;
+  const hoursTitleId = `${ids.hours}-title`;
   const showPrefilled = prefilled && !paymentTouched;
+  const dateHint = [hoursAttached && "יש לאשר את תאריך קבלת התשלום בפועל", method === "cheque" && "לצ'ק דחוי אפשר תאריך עתידי"]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <div className="page nr-page">
@@ -285,19 +372,28 @@ export function NewReceiptPage() {
                 <label htmlFor={ids.customer}>
                   לקוח<span className="required"> *</span>
                 </label>
-                <button type="button" className="link-button nr-add-customer" onClick={() => setNewCustomerOpen(true)}>
-                  + לקוח חדש
-                </button>
+                {hoursAttached ? (
+                  <span id={`${ids.customer}-locked`} className="nr-note">
+                    נקבע לפי השעות ·{" "}
+                    <button type="button" className="link-button nr-hours-detach" onClick={detachHours}>
+                      הסרת השעות
+                    </button>
+                  </span>
+                ) : (
+                  <button type="button" className="link-button nr-add-customer" onClick={() => setNewCustomerOpen(true)}>
+                    + לקוח חדש
+                  </button>
+                )}
               </div>
               <select
                 id={ids.customer}
                 ref={customerRef}
                 className="input nr-customer"
                 value={customerId ?? ""}
-                disabled={!customers}
+                disabled={!customers || hoursAttached}
                 aria-required="true"
                 aria-invalid={errors.customerId ? true : undefined}
-                aria-describedby={describe(errors.customerId && customerErrorId)}
+                aria-describedby={describe(errors.customerId && customerErrorId, hoursAttached && `${ids.customer}-locked`)}
                 onChange={(e) => (setCustomerId(e.target.value ? Number(e.target.value) : null), clear("customerId"))}
               >
                 <option value="">{customers ? (customers.length ? "בחירת לקוח…" : "אין עדיין לקוחות") : "טוען…"}</option>
@@ -347,6 +443,102 @@ export function NewReceiptPage() {
             </div>
           </section>
 
+          {/* The hours this receipt bills (Step 7). Problems are listed, never sent. */}
+          {hoursAttached && (
+            <section className="nr-section nr-hours" aria-labelledby={hoursTitleId}>
+              <div className="nr-section-head">
+                <h2 id={hoursTitleId} className="nr-section-title">
+                  שעות לחיוב
+                </h2>
+                <span className="nr-note" role="status">
+                  {draft
+                    ? hoursLines.length
+                      ? `${hoursLines.length} רישומים · ${formatHours(hoursMinutes)} שעות`
+                      : "אין שעות שאפשר לחייב"
+                    : draftError
+                      ? ""
+                      : "טוען…"}
+                </span>
+                <button type="button" className="link-button nr-hours-detach" onClick={detachHours}>
+                  הסרת השעות
+                </button>
+              </div>
+              {draftError && (
+                <div className="notice notice-error nr-hours-notice" role="alert">
+                  {draftError}
+                </div>
+              )}
+              {hoursLines.length > 0 && (
+                <table className="nr-hours-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">תאריך</th>
+                      <th scope="col" className="nr-hours-desc">
+                        תיאור
+                      </th>
+                      <th scope="col" className="num">
+                        שעות
+                      </th>
+                      <th scope="col" className="num nr-hours-rate">
+                        תעריף
+                      </th>
+                      <th scope="col" className="num">
+                        סכום
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {hoursLines.map((l) => (
+                      <tr key={l.workEntryId}>
+                        <td>
+                          <bdi>{formatDate(l.workDate)}</bdi>
+                        </td>
+                        <td className="nr-hours-desc">{l.description ? <bdi>{l.description}</bdi> : <span className="muted">—</span>}</td>
+                        <td className="num">
+                          <bdi>{formatHours(l.minutes)}</bdi>
+                        </td>
+                        <td className="num nr-hours-rate">
+                          <bdi dir="ltr">{formatMoney(l.hourlyRateAgorot)}</bdi>
+                        </td>
+                        <td className="num">
+                          <bdi dir="ltr">{formatMoney(l.amountAgorot)}</bdi>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <th scope="row">סה״כ</th>
+                      <td className="nr-hours-desc" />
+                      <td className="num">
+                        <bdi>{formatHours(hoursMinutes)}</bdi>
+                      </td>
+                      <td className="nr-hours-rate" />
+                      <td className="num">
+                        <bdi dir="ltr">{formatMoney(hoursValue)}</bdi>
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              )}
+              {draft && draft.problems.length > 0 && (
+                <div className="notice notice-warning nr-hours-notice" role="status">
+                  <strong>לא ייכללו בקבלה:</strong>
+                  <ul className="warning-list">
+                    {draft.problems.map((p) => (
+                      <li key={p.workEntryId}>{p.reason}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {hoursLines.length > 0 && (
+                <p className="nr-note nr-hours-foot">
+                  כל הרישומים שברשימה יסומנו כמחויבים בקבלה זו. בקבלה עצמה הם מופיעים דרך שורת התיאור בלבד.
+                </p>
+              )}
+            </section>
+          )}
+
           <section className="nr-section nr-row">
             <DateField
               label="תאריך תשלום"
@@ -356,13 +548,13 @@ export function NewReceiptPage() {
               max={method === "cheque" ? undefined : today}
               onChange={(iso) => (setPaymentDate(iso), clear("paymentDate"))}
               error={errors.paymentDate}
-              hint={method === "cheque" ? "לצ'ק דחוי אפשר תאריך עתידי" : undefined}
+              hint={dateHint || undefined}
             />
             <div className="field">
               <div className="nr-label-row">
                 <label htmlFor={ids.description}>תיאור</label>
                 <span id={descriptionNoteId} className="nr-note">
-                  מודפס בקבלה, בשורת „הערות”
+                  {descriptionSuggested ? "הוצע לפי השעות שנבחרו · מודפס בקבלה בשורת „הערות”" : "מודפס בקבלה, בשורת „הערות”"}
                 </span>
               </div>
               <textarea
@@ -374,7 +566,7 @@ export function NewReceiptPage() {
                 value={description}
                 aria-invalid={errors.description ? true : undefined}
                 aria-describedby={describe(descriptionNoteId, errors.description && descriptionErrorId)}
-                onChange={(e) => (setDescription(e.target.value), clear("description"))}
+                onChange={(e) => (setDescription(e.target.value), setDescriptionSuggested(false), clear("description"))}
               />
               {errors.description && (
                 <span id={descriptionErrorId} className="field-error" role="alert">
@@ -505,6 +697,28 @@ export function NewReceiptPage() {
             </div>
 
             <dl className="nr-sum-list">
+              {hoursLines.length > 0 && (
+                <>
+                  <div>
+                    <dt>שווי השעות</dt>
+                    <dd>
+                      <bdi dir="ltr">{formatMoney(hoursValue)}</bdi> <span className="muted">· {formatHours(hoursMinutes)} ש׳</span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>סכום הקבלה</dt>
+                    <dd>
+                      <bdi dir="ltr">{amountValid ? formatMoney(amountAgorot!) : "—"}</bdi>
+                    </dd>
+                  </div>
+                  {hoursDiffer && (
+                    <div className="nr-hours-diff" role="status">
+                      <dt>הפרש</dt>
+                      <dd>{differenceText(amountAgorot!, hoursValue)}. כל השעות יסומנו כמחויבות.</dd>
+                    </div>
+                  )}
+                </>
+              )}
               <div>
                 <dt>תשלום</dt>
                 <dd>
@@ -513,6 +727,7 @@ export function NewReceiptPage() {
                     <>
                       {" · "}
                       <bdi>{formatDate(paymentDate)}</bdi>
+                      {hoursAttached && <span className="muted"> · לאישור</span>}
                     </>
                   )}
                 </dd>
@@ -574,7 +789,7 @@ export function NewReceiptPage() {
         retry={responseLost}
         busy={busy === "issue"}
         onCancel={() => setConfirm(null)}
-        onConfirm={() => void issue()}
+        onConfirm={(accept) => void issue(accept)}
       />
 
       <NewCustomerDialog
@@ -608,17 +823,22 @@ function IssueDialog({
   retry: boolean;
   busy: boolean;
   onCancel: () => void;
-  onConfirm: () => void;
+  /** `accepted`: the user ticked the hours-difference confirmation (false when it wasn't needed). */
+  onConfirm: (accepted: boolean) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const open = check !== null;
+  // The explicit confirmation when the amount differs from the hours value; starts unticked every time.
+  const [accepted, setAccepted] = useState(false);
+  const needsAccept = !!check?.hours && check.hours.differenceAgorot !== 0;
 
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
+    setAccepted(false);
     if (open && !d.open) d.showModal();
     if (!open && d.open) d.close();
-  }, [open]);
+  }, [open, check]);
 
   return (
     <dialog ref={ref} className="dialog dialog-wide" onCancel={(e) => (e.preventDefault(), !busy && onCancel())} aria-labelledby="issue-title">
@@ -641,10 +861,28 @@ function IssueDialog({
               </div>
             </div>
             <dl className="details details-compact">
+              {check.hours && (
+                <>
+                  <div className="detail">
+                    <dt>שעות לחיוב</dt>
+                    <dd>
+                      {check.hours.entryCount} רישומים · <bdi>{formatHours(check.hours.minutes)}</bdi> שעות
+                    </dd>
+                  </div>
+                  <div className="detail">
+                    <dt>שווי השעות</dt>
+                    <dd>
+                      <bdi dir="ltr">{formatMoney(check.hours.amountAgorot)}</bdi>
+                      {needsAccept && <span className="muted"> · {differenceText(check.amountAgorot, check.hours.amountAgorot)}</span>}
+                    </dd>
+                  </div>
+                </>
+              )}
               <div className="detail">
                 <dt>תאריך תשלום</dt>
                 <dd>
                   <bdi>{formatDate(check.paymentDate)}</bdi>
+                  {check.hours && <span className="muted"> · תאריך קבלת התשלום בפועל</span>}
                 </dd>
               </div>
               <div className="detail">
@@ -675,13 +913,25 @@ function IssueDialog({
                 </ul>
               </div>
             )}
+            {needsAccept && (
+              <label className="nr-hours-accept">
+                <input type="checkbox" checked={accepted} disabled={busy} onChange={(e) => setAccepted(e.target.checked)} />
+                <span>אני מבין/ה שהסכום שונה משווי השעות וכל השעות שנבחרו יסומנו כמחויבות</span>
+              </label>
+            )}
             <p className="muted issue-final">אחרי ההפקה הקבלה נשמרת כקובץ סופי, ולא ניתן לערוך או למחוק אותה.</p>
           </div>
           <div className="card-footer">
             <button type="button" className="btn" onClick={onCancel} disabled={busy}>
               חזרה לעריכה
             </button>
-            <button type="button" className="btn btn-primary" onClick={onConfirm} disabled={busy} autoFocus>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => onConfirm(needsAccept && accepted)}
+              disabled={busy || (needsAccept && !accepted)}
+              autoFocus
+            >
               {busy ? "מפיק…" : "הפקת קבלה"}
             </button>
           </div>

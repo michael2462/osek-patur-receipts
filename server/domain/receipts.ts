@@ -30,6 +30,8 @@ import type {
   LastPayment,
   Receipt,
   ReceiptCheck,
+  ReceiptHours,
+  ReceiptHoursLine,
   ReceiptSummary,
 } from "../../shared/api-types.js";
 import { addDays, formatDate, formatMoney, todayInIsrael } from "../../shared/format.js";
@@ -42,6 +44,13 @@ import { DomainError } from "./errors.js";
 import { audit } from "./audit.js";
 import { finalizePending, IntegrityMonitor, pendingPath } from "./issue-recovery.js";
 import { serialized } from "./issue-lock.js";
+import {
+  MAX_WORK_ENTRIES_PER_RECEIPT,
+  billableEntries,
+  linkWorkEntries,
+  receiptWorkEntries,
+  summarize,
+} from "./hours-billing.js";
 
 export interface ReceiptDeps {
   db: DB;
@@ -103,6 +112,13 @@ const receiptSchema = z.object({
   paymentReference: optionalText(200),
   description: optionalText(500),
   internalNote: optionalText(1000),
+  // Hours to bill (I12): positive ids, de-duplicated; [] when the receipt isn't built from hours.
+  workEntryIds: z
+    .array(z.number("רישום שעות לא תקין").int("רישום שעות לא תקין").positive("רישום שעות לא תקין"), "רשימת רישומי השעות אינה תקינה")
+    .max(MAX_WORK_ENTRIES_PER_RECEIPT, `אפשר לחייב עד ${MAX_WORK_ENTRIES_PER_RECEIPT} רישומים בקבלה אחת`)
+    .optional()
+    .transform((ids) => [...new Set(ids ?? [])]),
+  acceptHoursDifference: z.boolean("ערך לא תקין").optional(),
 }, "הבקשה אינה תקינה.");
 
 type ParsedInput = z.output<typeof receiptSchema>;
@@ -140,6 +156,41 @@ interface Prepared {
   business: BusinessSnapshot;
   customer: CustomerSnapshot;
   warnings: string[];
+  /** The hours the receipt will bill, as they stand now; null when none were sent. */
+  hours: ReceiptHours | null;
+}
+
+/** The hours block of a check: the lines, their totals and how the entered amount compares. */
+function hoursFor(lines: ReceiptHoursLine[], amountAgorot: number): ReceiptHours {
+  const summary = summarize(lines);
+  return { entries: lines, ...summary, differenceAgorot: amountAgorot - summary.amountAgorot };
+}
+
+/**
+ * The entered amount differs from the value of the selected hours. Partial allocation isn't
+ * supported: either the user accepts that every selected entry is marked as fully billed, or
+ * deselects hours. Said in both directions, with the figures.
+ */
+function hoursDifferenceText(hours: ReceiptHours): string {
+  const entered = formatMoney(hours.amountAgorot + hours.differenceAgorot);
+  const value = formatMoney(hours.amountAgorot);
+  const gap = formatMoney(Math.abs(hours.differenceAgorot));
+  const direction = hours.differenceAgorot < 0 ? `נמוך ב־${gap} מ` : `גבוה ב־${gap} מ`;
+  return `הסכום שהוזן (${entered}) ${direction}שווי השעות שנבחרו (${value}). כל השעות שנבחרו יסומנו כמחויבות במלואן.`;
+}
+
+/**
+ * Issuing with hours whose value differs from the amount needs the user's explicit confirmation
+ * (acceptHoursDifference). Refused before anything is rendered or written.
+ */
+function assertHoursAccepted(hours: ReceiptHours | null, input: ParsedInput): void {
+  if (!hours || hours.differenceAgorot === 0 || input.acceptHoursDifference === true) return;
+  throw new DomainError(
+    "hours_amount_mismatch",
+    `${hoursDifferenceText(hours)} כדי להפיק בכל זאת יש לאשר זאת במפורש, או לשנות את הסכום או את השעות שנבחרו. הקבלה לא הופקה.`,
+    400,
+    { amountAgorot: hoursDifferenceText(hours) },
+  );
 }
 
 function lastMainIssue(db: DB): { issue_date: string; number: number } | undefined {
@@ -187,9 +238,15 @@ function prepare(db: DB, input: ParsedInput, now: Date): Prepared {
     );
   }
 
+  const hours = input.workEntryIds.length ? hoursFor(billableEntries(db, input.customerId, input.workEntryIds), input.amountAgorot) : null;
+  const warnings = warningsFor(db, input, issueDate);
+  if (hours && hours.differenceAgorot !== 0) warnings.push(hoursDifferenceText(hours));
+
   return {
     input,
     issueDate,
+    hours,
+    warnings,
     business: {
       name: settings.businessName,
       idLabel: settings.idLabel,
@@ -201,7 +258,6 @@ function prepare(db: DB, input: ParsedInput, now: Date): Prepared {
       signatureSha256: settings.signatureSha256,
     },
     customer: snapshotCustomer(db, input.customerId),
-    warnings: warningsFor(db, input, issueDate),
   };
 }
 
@@ -294,6 +350,7 @@ export function checkReceipt(db: DB, body: unknown, now = new Date()): ReceiptCh
     paymentMethod: p.input.paymentMethod,
     nextNumber: getNextReceiptNumber(db),
     warnings: p.warnings,
+    hours: p.hours,
   };
 }
 
@@ -368,7 +425,7 @@ function toSummary(r: ReceiptRow): ReceiptSummary {
   };
 }
 
-function toReceipt(r: ReceiptRow): Receipt {
+function toReceipt(db: DB, r: ReceiptRow): Receipt {
   return {
     ...toSummary(r),
     sourceSystem: r.source_system,
@@ -384,6 +441,7 @@ function toReceipt(r: ReceiptRow): Receipt {
     internalNote: r.internal_note,
     pdfFileName: r.pdf_path.split("/").pop()!,
     pdfSha256: r.pdf_sha256,
+    workEntries: receiptWorkEntries(db, r.id),
   };
 }
 
@@ -394,7 +452,7 @@ function rowById(db: DB, id: number): ReceiptRow | undefined {
 export function getReceipt(db: DB, id: number): Receipt {
   const row = rowById(db, id);
   if (!row) throw new DomainError("not_found", "הקבלה לא נמצאה.", 404);
-  return toReceipt(row);
+  return toReceipt(db, row);
 }
 
 export function listReceipts(db: DB): ReceiptSummary[] {
@@ -406,9 +464,14 @@ export function listReceipts(db: DB): ReceiptSummary[] {
  * A replay must be the same request: a token reused for different data is refused, not merged. Every
  * stored field the form sends is compared (after the same normalisation), so a retry with an edited
  * description or reference is told plainly that the form already produced a receipt with other details.
+ * The set of hours is part of the request too: the same token with other entries is a conflict.
  */
-function assertSameRequest(row: ReceiptRow, input: ParsedInput): void {
+function assertSameRequest(db: DB, row: ReceiptRow, input: ParsedInput): void {
+  const linked = receiptWorkEntries(db, row.id).map((l) => l.workEntryId).sort((a, b) => a - b);
+  const requested = [...input.workEntryIds].sort((a, b) => a - b);
+  const sameHours = linked.length === requested.length && linked.every((id, i) => id === requested[i]);
   const same =
+    sameHours &&
     row.customer_id === input.customerId &&
     row.amount_agorot === input.amountAgorot &&
     row.payment_date === input.paymentDate &&
@@ -439,12 +502,13 @@ export async function issueReceipt(deps: ReceiptDeps, body: unknown, faults: Iss
   return serialized(db, async () => {
     const replay = db.prepare("SELECT * FROM receipts_view WHERE issue_token = ?").get(token) as ReceiptRow | undefined;
     if (replay) {
-      assertSameRequest(replay, input);
-      return { receipt: toReceipt(replay), replayed: true };
+      assertSameRequest(db, replay, input);
+      return { receipt: toReceipt(db, replay), replayed: true };
     }
 
     const issuedAt = new Date();
     const p = prepare(db, input, issuedAt);
+    assertHoursAccepted(p.hours, input);
     const number = getNextReceiptNumber(db);
     integrity.assertIssuable();
 
@@ -507,7 +571,25 @@ export async function issueReceipt(deps: ReceiptDeps, body: unknown, faults: Iss
               pdfSha256: hash,
             });
           const newId = Number(result.lastInsertRowid);
-          audit(db, "receipt", newId, "issued", { number, path: relPath, sha256: hash, warnings: p.warnings });
+
+          // I12: the hours are checked again here, under the issue lock and inside the immediate
+          // transaction, and linked with their snapshot. Any failure below rolls the row back with
+          // them: nothing is ever marked billed without a committed receipt.
+          let hours: ReceiptHours | null = null;
+          if (input.workEntryIds.length) {
+            hours = hoursFor(billableEntries(db, input.customerId, input.workEntryIds), input.amountAgorot);
+            assertHoursAccepted(hours, input); // an entry edited meanwhile may have changed the value
+            linkWorkEntries(db, newId, hours.entries);
+          }
+          audit(db, "receipt", newId, "issued", {
+            number,
+            path: relPath,
+            sha256: hash,
+            warnings: p.warnings,
+            workEntryIds: hours ? hours.entries.map((l) => l.workEntryId) : [],
+            hoursMinutes: hours?.minutes ?? 0,
+            hoursAmountAgorot: hours?.amountAgorot ?? 0,
+          });
 
           // Written last inside the transaction, so a failure to write rolls the row back. It goes to
           // tmp/issuing/ first: the archive only ever receives files of committed receipts.
