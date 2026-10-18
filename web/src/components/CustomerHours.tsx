@@ -1,12 +1,26 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import type { Customer, WorkEntriesResponse } from "../../../shared/api-types";
-import { formatDate, formatMoney } from "../../../shared/format";
+import { formatDate, formatMoney, todayInIsrael } from "../../../shared/format";
 import { formatHours } from "../../../shared/hours";
 import { api } from "../api";
+import { billableEntries } from "./HoursBillingSelection";
 import { WorkEntryDialog } from "./WorkEntryDialog";
+import "../pages/HoursPage.css";
 
 const RECENT = 5;
+
+/**
+ * Where "create a receipt from hours" opens: the Hours page in selection mode (`bill=1`) for the month
+ * of the customer's latest billable entry, so hours from last month are not hidden behind the month nav.
+ */
+function billingLink(customerId: number, billable: { workDate: string }[]): string {
+  let latest = "";
+  for (const e of billable) if (e.workDate > latest) latest = e.workDate;
+  const month = latest.slice(0, 7);
+  const monthParam = month && month !== todayInIsrael().slice(0, 7) ? `&month=${month}` : "";
+  return `/hours?customer=${customerId}&bill=1${monthParam}`;
+}
 
 /** The customer page's hours card: unbilled total, the latest entries, and a quick "log hours". */
 export function CustomerHours({ customer, onChanged }: { customer: Customer; onChanged: () => void }) {
@@ -21,6 +35,7 @@ export function CustomerHours({ customer, onChanged }: { customer: Customer; onC
   useEffect(load, [load]);
 
   const archived = customer.archivedAt !== null;
+  const billable = unbilled ? billableEntries(unbilled.entries) : [];
 
   return (
     <section className="card">
@@ -40,9 +55,16 @@ export function CustomerHours({ customer, onChanged }: { customer: Customer; onC
           )}
         </div>
         {!archived && (
-          <button type="button" className="btn" onClick={() => setAdding(true)}>
-            רישום שעות
-          </button>
+          <div className="hb-actions">
+            <button type="button" className="btn" onClick={() => setAdding(true)}>
+              רישום שעות
+            </button>
+            {billable.length > 0 && (
+              <Link className="btn btn-primary" to={billingLink(customer.id, billable)}>
+                יצירת קבלה מהשעות
+              </Link>
+            )}
+          </div>
         )}
       </div>
 
