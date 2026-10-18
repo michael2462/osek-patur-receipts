@@ -5,13 +5,17 @@ import { loadConfig } from "./config.js";
 import { initDatabase } from "./db/init.js";
 import { buildApp } from "./app.js";
 import { LocalFileStore } from "./storage/file-store.js";
+import { ChromePdfRenderer, findBrowserExecutable } from "./pdf/renderer.js";
 
 const config = loadConfig();
 const { db, applied, backup } = initDatabase(config);
 if (applied.length) console.log(`Applied migrations: ${applied.join(", ")}`);
 if (backup) console.log(`Daily backup: ${backup}`);
 
-const app = buildApp({ db, files: new LocalFileStore(config.dataDir) });
+const browser = findBrowserExecutable(config.chromePath);
+console.log(browser ? `PDF rendering: ${browser}` : "PDF rendering unavailable: Chrome/Edge not found (set CHROME_PATH).");
+
+const app = buildApp({ db, files: new LocalFileStore(config.dataDir), pdf: new ChromePdfRenderer(browser) });
 
 // In production the server also serves the built UI; in development Vite does (with /api proxied here).
 const webDist = path.join(config.projectRoot, "web", "dist");

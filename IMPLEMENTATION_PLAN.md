@@ -100,6 +100,12 @@ Money is stored as integer agorot. Hours are stored as integer minutes (so 169.5
   - New entries need an active customer (domain + trigger). An archived customer's existing entries stay visible and correctable.
   - Unbilled entries can be edited or deleted (with confirmation). Billed entries are locked. Cancelling the receipt makes them editable again, but an entry that was ever on a receipt is kept for the record and can't be deleted.
   - Work dates can't be in the future.
+- **Receipt PDF (Step 4):** `server/pdf/` renders the template (HTML) through the installed Chrome/Edge with `puppeteer-core`.
+  - Heebo Regular/Bold is bundled and embedded; a render fails rather than fall back to a system font. Pages load only `data:` URLs (CSP + request blocking).
+  - The text layer is tagged (`/Lang he`); Chrome marks RTL runs `/ReversedChars` and mirrored brackets with `/ActualText`. Title, Author (business name) and CreationDate are set by an incremental update.
+  - Drafts show 000000 and "(טיוטה)", a watermark on every page and "טיוטה לבדיקה בלבד · אינה קבלה" in the footer. The watermark is drawn from Chrome's footer template (painted whole, at the same place, on every page), translucent on top of the content so it stays visible over dense text while the text stays readable. Settings has a template preview (draft, sample customer/payment, nothing stored).
+  - Pages 2+ carry a small continuation header ("קבלה {number} ({copy}) · {business}") in an `@page` margin box, so it can't overlap content; page 1 has none. Those pages get a 40pt top margin (page 1 keeps 25pt) so the header stays inside the printable area.
+  - Deviations from the spec: the method column is 100pt (Heebo is wider than FreeSans); the page box is 595.92 × 841.92 pt (Chrome rounds A4 by 0.23 mm); business values start after the longest label, since "עוסק פטור:" is wider than ypay's "ע.פ.:".
 - **Personal data stays out of git.** Business details start empty and are filled in on the Settings page. Research documents, receipt examples, `data/` and `.env` are git-ignored.
 - **Historical receipts:** past receipts are imported read-only, with the possible-duplicate flag (D4), so the dashboard and archive start with real history.
 

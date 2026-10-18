@@ -7,14 +7,20 @@ import { getNextReceiptNumber } from "./domain/settings.js";
 import { settingsRoutes } from "./routes/settings.js";
 import { customerRoutes } from "./routes/customers.js";
 import { workEntryRoutes } from "./routes/work-entries.js";
+import { receiptRoutes } from "./routes/receipts.js";
+import { loadConfig } from "./config.js";
+import { ChromePdfRenderer, findBrowserExecutable, type PdfRenderer } from "./pdf/renderer.js";
 
 export interface AppDeps {
   db: DB;
   files: FileStore;
+  /** Defaults to the installed Chrome/Edge (CHROME_PATH overrides); started on first use. */
+  pdf?: PdfRenderer;
 }
 
-export function buildApp({ db, files }: AppDeps): FastifyInstance {
+export function buildApp({ db, files, pdf = new ChromePdfRenderer(findBrowserExecutable(loadConfig().chromePath)) }: AppDeps): FastifyInstance {
   const app = Fastify({ logger: false });
+  app.addHook("onClose", () => pdf.close());
 
   app.setErrorHandler((err, _req, reply) => {
     const domain = err instanceof DomainError ? err : translateDbError(err);
@@ -38,6 +44,7 @@ export function buildApp({ db, files }: AppDeps): FastifyInstance {
   settingsRoutes(app, { db, files });
   customerRoutes(app, { db });
   workEntryRoutes(app, { db });
+  receiptRoutes(app, { db, files, pdf });
 
   return app;
 }

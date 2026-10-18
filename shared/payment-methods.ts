@@ -46,3 +46,20 @@ export const PAYMENT_METHOD_DEFS: Record<PaymentMethod, PaymentMethodDef> = {
 export function allowedFields(method: PaymentMethod): Set<PaymentField> {
   return new Set(PAYMENT_METHOD_DEFS[method].fields.map((f) => f.field));
 }
+
+export type PaymentValues = Partial<Record<PaymentField, string | null>>;
+
+/**
+ * The printed "פרטים" cell as label/value segments, joined with " / " when shown:
+ * bank transfer → בנק 12 / סניף 0345 / חשבון 0067890123 / אסמכתא 4455.
+ * Empty fields are dropped (never a bare label), fields the method doesn't use are ignored, and
+ * "other" prints its free text without a label. Cash has no details.
+ */
+export function paymentDetailSegments(method: PaymentMethod, values: PaymentValues): { label: string | null; value: string }[] {
+  const segments: { label: string | null; value: string }[] = [];
+  for (const { field, label } of PAYMENT_METHOD_DEFS[method].fields) {
+    const value = values[field]?.trim();
+    if (value) segments.push({ label: method === "other" ? null : label, value });
+  }
+  return segments;
+}

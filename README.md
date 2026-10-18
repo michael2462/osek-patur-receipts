@@ -11,7 +11,10 @@ npm install
 npm run dev        # UI at http://127.0.0.1:5173 (API on 127.0.0.1:4317)
 npm test           # integrity and flow tests
 npm run typecheck
+npm run pdf:samples   # renders synthetic receipts to data/tmp/receipt-samples for a visual check
 ```
+
+PDFs are rendered by the locally installed Chrome or Edge (found automatically; set `CHROME_PATH` to override). Nothing is sent to an external service.
 
 Production-style run: `npm run build && npm start`, then open http://127.0.0.1:4317.
 

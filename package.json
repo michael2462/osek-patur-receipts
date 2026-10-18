@@ -13,7 +13,8 @@
     "migrate": "tsx server/db/migrate-cli.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "pdf:samples": "tsx tests/render-samples.ts"
   },
   "engines": {
     "node": ">=22"

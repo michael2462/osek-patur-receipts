@@ -46,6 +46,7 @@ export function SettingsPage() {
 
       <BusinessForm settings={settings} />
       <AssetsCard settings={settings} />
+      <TemplateCard />
       <CounterCard settings={settings} />
     </div>
   );
@@ -192,6 +193,22 @@ function AssetsCard({ settings }: { settings: Settings }) {
           sha={settings.signatureSha256}
           hint="לא חובה. מוצגת מעל קו החתימה כתמונה בלבד."
         />
+      </div>
+    </section>
+  );
+}
+
+function TemplateCard() {
+  return (
+    <section className="card">
+      <div className="card-header card-header-row">
+        <div>
+          <h2>תבנית הקבלה</h2>
+          <p>טיוטה לדוגמה עם פרטי העסק, הלוגו והחתימה שנשמרו, ונתוני לקוח ותשלום לדוגמה. לא מופקת קבלה ולא נצרך מספר.</p>
+        </div>
+        <a className="btn" href="/api/receipts/template-preview.pdf" target="_blank" rel="noopener">
+          תצוגה מקדימה (PDF)
+        </a>
       </div>
     </section>
   );
