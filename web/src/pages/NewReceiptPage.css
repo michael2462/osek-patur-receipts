@@ -1,0 +1,473 @@
+/* New receipt. The form card, and the summary with the two actions beside it (docked to the bottom
+   of the screen when the page is narrow). Layout follows the width the page really has, since the
+   sidebar takes part of the window. */
+
+.page.nr-page {
+  max-width: 1120px;
+  gap: var(--s-16);
+  container: nr-page / inline-size;
+}
+
+.nr-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 288px;
+  gap: var(--s-24);
+  align-items: start;
+}
+
+.nr-form {
+  container: nr-form / inline-size;
+}
+
+/* ---------- Sections ---------- */
+
+.nr-section {
+  padding: var(--s-16) var(--s-24);
+}
+
+.nr-section + .nr-section {
+  border-top: 1px solid var(--divider);
+}
+
+.nr-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--s-12);
+  row-gap: 2px;
+  margin-bottom: var(--s-12);
+}
+
+.nr-section-title {
+  font-size: var(--fs-14);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+}
+
+.nr-note {
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+}
+
+.nr-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-8);
+  min-height: 20px;
+}
+
+/* ---------- Hero: customer and amount ---------- */
+
+.nr-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: var(--s-16);
+  padding-block: var(--s-24) var(--s-16);
+}
+
+.nr-hero .field label {
+  font-size: var(--fs-14);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+}
+
+.nr-label-row-start {
+  justify-content: flex-start;
+  gap: var(--s-12);
+}
+
+.nr-add-customer {
+  font-size: var(--fs-13);
+  text-decoration: none;
+}
+
+.nr-add-customer:hover {
+  text-decoration: underline;
+}
+
+.nr-hero .input {
+  min-height: 52px;
+  font-size: var(--fs-16);
+}
+
+select.input.nr-customer {
+  font-weight: var(--fw-medium);
+  color: var(--text);
+}
+
+/* "ג‚× 3,200.00", as it will be printed. */
+.nr-amount {
+  position: relative;
+}
+
+.nr-amount .input {
+  width: 100%;
+  padding-inline: 40px var(--s-12); /* LTR input: the ג‚× sits on the left */
+  text-align: left;
+  font-size: var(--fs-24);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.nr-amount .input::placeholder {
+  font-weight: var(--fw-regular);
+  color: var(--border-strong);
+}
+
+.nr-currency {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: var(--fs-16);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+/* ---------- Date and description ---------- */
+
+.nr-row {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  gap: var(--s-16);
+  align-items: start;
+}
+
+textarea.input.nr-textarea {
+  min-height: 40px;
+  max-height: 160px;
+  padding-block: 9px;
+  resize: none;
+  field-sizing: content; /* grows with its text where supported */
+}
+
+/* ---------- Payment method: a radio group ---------- */
+
+.nr-methods {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: var(--hairline);
+  border-radius: var(--r-10);
+  background: var(--surface);
+}
+
+.nr-method {
+  position: relative;
+  flex: 1 1 auto;
+  display: grid;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.nr-method input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.nr-method span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 2px var(--s-12);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: var(--fs-13);
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--text-muted);
+  transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast);
+}
+
+.nr-method:hover span {
+  color: var(--text);
+}
+
+.nr-method input:checked + span {
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--text);
+  font-weight: var(--fw-medium);
+  box-shadow: 0 1px 2px rgba(12, 12, 12, 0.06);
+}
+
+.nr-method input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Only the fields the method uses. */
+.nr-payment-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 0.7fr) minmax(0, 0.8fr) minmax(0, 1.4fr) minmax(0, 1.3fr);
+  gap: var(--s-12);
+  margin-top: var(--s-16);
+}
+
+.nr-payment-fields.is-single {
+  grid-template-columns: minmax(0, 360px);
+}
+
+.nr-payment-fields.is-wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* ---------- Private note ---------- */
+
+.nr-section-quiet {
+  padding-block: var(--s-12);
+}
+
+.nr-disclosure {
+  font-size: var(--fs-14);
+  text-decoration: none;
+}
+
+.nr-disclosure:hover {
+  text-decoration: underline;
+}
+
+/* ---------- Summary and actions ---------- */
+
+.nr-aside {
+  position: sticky;
+  top: var(--s-24);
+}
+
+.nr-summary {
+  padding: var(--s-16) var(--s-24) var(--s-24);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+}
+
+.nr-sum-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: var(--s-16);
+  border-bottom: 1px solid var(--divider);
+}
+
+.nr-sum-label {
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+}
+
+.nr-sum-amount {
+  font-size: var(--fs-32);
+  line-height: 1.2;
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.nr-sum-customer {
+  font-size: var(--fs-14);
+  font-weight: var(--fw-medium);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.nr-sum-amount.is-empty {
+  color: var(--border-strong);
+}
+
+.nr-sum-customer.is-empty {
+  color: var(--text-muted);
+  font-weight: var(--fw-regular);
+}
+
+.nr-sum-list {
+  margin: 0;
+  display: grid;
+  gap: var(--s-8);
+  font-size: var(--fs-13);
+}
+
+.nr-sum-list > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s-12);
+}
+
+.nr-sum-list dt {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.nr-sum-list dd {
+  margin: 0;
+  color: var(--text-2);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.nr-error {
+  padding: var(--s-8) var(--s-12);
+  font-size: var(--fs-13);
+}
+
+.nr-actions {
+  display: grid;
+  gap: var(--s-8);
+}
+
+.nr-issue {
+  min-height: 46px;
+  font-size: var(--fs-16);
+}
+
+.nr-preview {
+  color: var(--text-2);
+}
+
+.nr-preview svg {
+  color: var(--text-muted);
+}
+
+.nr-sum-foot {
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+  text-align: center;
+  margin-top: calc(-1 * var(--s-8));
+}
+
+.nr-sum-foot .link-button {
+  font-size: inherit;
+}
+
+/* ---------- Narrow page: one column, summary docked to the bottom ---------- */
+
+@container nr-page (max-width: 879px) {
+  .nr-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-16);
+  }
+
+  /* Tablet / narrow desktop window: a bar floating just above the bottom edge. */
+  .nr-aside {
+    top: auto;
+    bottom: var(--s-16);
+    z-index: 5;
+  }
+
+  .nr-summary {
+    padding: var(--s-12) var(--s-16);
+    gap: var(--s-12);
+    box-shadow: 0 6px 24px rgba(12, 12, 12, 0.1);
+  }
+
+  .nr-sum-head {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--s-12);
+    padding-bottom: 0;
+    border-bottom: none;
+  }
+
+  .nr-sum-customer {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .nr-sum-label,
+  .nr-sum-list,
+  .nr-sum-foot {
+    display: none;
+  }
+
+  .nr-sum-amount {
+    order: 2;
+    flex-shrink: 0;
+    font-size: var(--fs-24);
+  }
+
+  .nr-actions {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .nr-issue {
+    min-height: 44px;
+  }
+
+  .nr-preview {
+    min-height: 44px;
+  }
+}
+
+/* ---------- Narrow form ---------- */
+
+@container nr-form (max-width: 600px) {
+  .nr-hero,
+  .nr-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .nr-payment-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .nr-payment-fields.is-single,
+  .nr-payment-fields.is-wide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Seven methods in two even rows instead of a ragged wrap: a 5-column grid where the long labels
+   (׳”׳¢׳‘׳¨׳” ׳‘׳ ׳§׳׳™׳×, ׳₪׳™׳™׳‘׳•׳§׳¡, ׳›׳¨׳˜׳™׳¡ ׳׳©׳¨׳׳™) take two columns. */
+@container nr-form (max-width: 520px) {
+  .nr-methods {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .nr-method:nth-child(1),
+  .nr-method:nth-child(5),
+  .nr-method:nth-child(6) {
+    grid-column: span 2;
+  }
+
+  .nr-method span {
+    min-height: 40px;
+    padding-inline: var(--s-4);
+  }
+}
+
+@media (max-width: 640px) {
+  .nr-section {
+    padding: var(--s-16);
+  }
+
+  .nr-hero {
+    padding-block: var(--s-16);
+  }
+}
+
+/* Phones: docked to the bottom edge, edge to edge (the content has a 16px gutter here). */
+@media (max-width: 820px) {
+  .nr-aside {
+    bottom: 0;
+    margin-inline: calc(-1 * var(--s-16));
+  }
+
+  .nr-summary {
+    padding-bottom: max(var(--s-12), env(safe-area-inset-bottom));
+    border-inline: none;
+    border-bottom: none;
+    border-radius: var(--r-14) var(--r-14) 0 0;
+    box-shadow: 0 -6px 18px rgba(12, 12, 12, 0.06);
+  }
+}

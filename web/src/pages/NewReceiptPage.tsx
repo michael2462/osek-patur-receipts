@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { Customer, ReceiptCheck, ReceiptInput } from "../../../shared/api-types";
 import { formatDate, formatMoney, parseMoney, todayInIsrael } from "../../../shared/format";
@@ -13,6 +13,7 @@ import { api, ApiFailure } from "../api";
 import { useSettings } from "../settings-context";
 import { DateField } from "../components/DateField";
 import { NewCustomerDialog } from "../components/NewCustomerDialog";
+import "./NewReceiptPage.css";
 
 const FIELD_KEYS: Record<PaymentField, "bankCode" | "branch" | "accountNumber" | "paymentReference"> = {
   bank_code: "bankCode",
@@ -31,7 +32,7 @@ export function NewReceiptPage() {
   const { settings } = useSettings();
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const ids = { customer: useId(), amount: useId(), description: useId(), note: useId() };
+  const ids = { customer: useId(), amount: useId(), description: useId(), note: useId(), payment: useId() };
   const today = todayInIsrael();
 
   // One token per form session: a retry after a lost response can never issue twice (I8).
@@ -39,6 +40,7 @@ export function NewReceiptPage() {
   // Synchronous guard: two clicks in the same tick both run before React disables the button. The
   // server would answer the second with the same receipt anyway; this keeps it from being sent.
   const issuing = useRef(false);
+  const formRef = useRef<HTMLFormElement>(null);
   const customerRef = useRef<HTMLSelectElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -106,6 +108,20 @@ export function NewReceiptPage() {
   const fields = PAYMENT_METHOD_DEFS[method].fields;
   const customer = customers?.find((c) => c.id === customerId) ?? null;
   const clear = (key: string) => (setErrors((x) => ({ ...x, [key]: "" })), setFormError(null));
+  /** aria-describedby from the ids that are present. */
+  const describe = (...list: (string | false | undefined)[]) => list.filter(Boolean).join(" ") || undefined;
+
+  /** After a failed check, put the cursor where the first fix is needed. */
+  function focusFirstInvalid() {
+    requestAnimationFrame(() => formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+  }
+
+  /** Ctrl/⌘+Enter from any field (textareas included) does what Enter does in a single-line field. */
+  function onFormKeyDown(e: KeyboardEvent<HTMLFormElement>) {
+    if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || busy !== null) return;
+    e.preventDefault();
+    formRef.current?.requestSubmit();
+  }
 
   function input(): ReceiptInput {
     const value = (f: PaymentField) => (fields.some((d) => d.field === f) ? payment[f].trim() || null : null);
@@ -141,10 +157,11 @@ export function NewReceiptPage() {
     const e = err as ApiFailure;
     setErrors(e.body?.fields ?? {});
     setFormError(e.message);
+    focusFirstInvalid();
   }
 
   async function preview() {
-    if (!validateHere()) return;
+    if (!validateHere()) return focusFirstInvalid();
     // Opened before the request so the browser treats it as a click, not a popup.
     const win = window.open("", "_blank");
     setBusy("preview");
@@ -163,7 +180,7 @@ export function NewReceiptPage() {
 
   async function startIssue(e: FormEvent) {
     e.preventDefault();
-    if (!validateHere()) return;
+    if (!validateHere()) return focusFirstInvalid();
     setBusy("check");
     try {
       setConfirm(await api.checkReceipt(input()));
@@ -212,34 +229,44 @@ export function NewReceiptPage() {
     );
   }
 
+  const customerErrorId = `${ids.customer}-error`;
+  const amountErrorId = `${ids.amount}-error`;
+  const descriptionNoteId = `${ids.description}-note`;
+  const descriptionErrorId = `${ids.description}-error`;
+  const noteNoteId = `${ids.note}-note`;
+  const noteErrorId = `${ids.note}-error`;
+  const paymentTitleId = `${ids.payment}-title`;
+  const paymentNoteId = `${ids.payment}-note`;
+  const showPrefilled = prefilled && !paymentTouched;
+
   return (
-    <div className="page page-wide">
-      <header className="page-header page-header-compact">
+    <div className="page nr-page">
+      <header className="page-header">
         <h1>קבלה חדשה</h1>
       </header>
 
-      <form onSubmit={startIssue} noValidate className="receipt-layout">
-        <div className="card receipt-main">
+      <form ref={formRef} onSubmit={startIssue} onKeyDown={onFormKeyDown} noValidate className="nr-layout">
+        <div className="card nr-form">
           {/* Who and how much: the two inputs every receipt starts with. */}
-          <section className="rf-section rf-hero">
+          <section className="nr-section nr-hero">
             <div className="field">
-              <div className="label-row label-row-start">
-                <label htmlFor={ids.customer} className="label-strong">
+              <div className="nr-label-row nr-label-row-start">
+                <label htmlFor={ids.customer}>
                   לקוח<span className="required"> *</span>
                 </label>
-                <span className="label-actions">
-                  <button type="button" className="link-button" onClick={() => setNewCustomerOpen(true)}>
-                    + לקוח חדש
-                  </button>
-                </span>
+                <button type="button" className="link-button nr-add-customer" onClick={() => setNewCustomerOpen(true)}>
+                  + לקוח חדש
+                </button>
               </div>
               <select
                 id={ids.customer}
                 ref={customerRef}
-                className="input input-lg"
+                className="input nr-customer"
                 value={customerId ?? ""}
                 disabled={!customers}
+                aria-required="true"
                 aria-invalid={errors.customerId ? true : undefined}
+                aria-describedby={describe(errors.customerId && customerErrorId)}
                 onChange={(e) => (setCustomerId(e.target.value ? Number(e.target.value) : null), clear("customerId"))}
               >
                 <option value="">{customers ? (customers.length ? "בחירת לקוח…" : "אין עדיין לקוחות") : "טוען…"}</option>
@@ -250,45 +277,46 @@ export function NewReceiptPage() {
                 ))}
               </select>
               {errors.customerId && (
-                <span className="field-error" role="alert">
+                <span id={customerErrorId} className="field-error" role="alert">
                   {errors.customerId}
                 </span>
               )}
             </div>
 
             <div className="field">
-              <div className="label-row">
-                <label htmlFor={ids.amount} className="label-strong">
+              <div className="nr-label-row">
+                <label htmlFor={ids.amount}>
                   סכום<span className="required"> *</span>
                 </label>
               </div>
-              <div className="amount-input">
+              <div className="nr-amount">
                 <input
                   id={ids.amount}
                   ref={amountRef}
-                  className="input input-lg ltr"
+                  className="input ltr"
                   inputMode="decimal"
                   placeholder="0.00"
                   autoComplete="off"
                   value={amount}
+                  aria-required="true"
                   aria-invalid={errors.amountAgorot ? true : undefined}
-                  aria-describedby={errors.amountAgorot ? `${ids.amount}-error` : undefined}
+                  aria-describedby={describe(errors.amountAgorot && amountErrorId)}
                   onChange={(e) => (setAmount(e.target.value), clear("amountAgorot"))}
                   onBlur={() => amountValid && setAmount(amountText(amountAgorot!))}
                 />
-                <span className="amount-currency" aria-hidden="true">
+                <span className="nr-currency" aria-hidden="true">
                   ₪
                 </span>
               </div>
               {errors.amountAgorot && (
-                <span id={`${ids.amount}-error`} className="field-error" role="alert">
+                <span id={amountErrorId} className="field-error" role="alert">
                   {errors.amountAgorot}
                 </span>
               )}
             </div>
           </section>
 
-          <section className="rf-section rf-grid">
+          <section className="nr-section nr-row">
             <DateField
               label="תאריך תשלום"
               required
@@ -300,56 +328,75 @@ export function NewReceiptPage() {
               hint={method === "cheque" ? "לצ'ק דחוי אפשר תאריך עתידי" : undefined}
             />
             <div className="field">
-              <div className="label-row">
+              <div className="nr-label-row">
                 <label htmlFor={ids.description}>תיאור</label>
-                <span className="label-note">מודפס בשורת „הערות”</span>
+                <span id={descriptionNoteId} className="nr-note">
+                  מודפס בקבלה, בשורת „הערות”
+                </span>
               </div>
               <textarea
                 id={ids.description}
-                className="input input-compact"
+                className="input nr-textarea"
                 rows={1}
                 maxLength={500}
                 placeholder="למשל: אימונים חודש ספטמבר"
                 value={description}
                 aria-invalid={errors.description ? true : undefined}
+                aria-describedby={describe(descriptionNoteId, errors.description && descriptionErrorId)}
                 onChange={(e) => (setDescription(e.target.value), clear("description"))}
               />
               {errors.description && (
-                <span className="field-error" role="alert">
+                <span id={descriptionErrorId} className="field-error" role="alert">
                   {errors.description}
                 </span>
               )}
             </div>
           </section>
 
-          <section className="rf-section">
-            <div className="rf-section-head">
-              <h2 className="rf-title">אמצעי תשלום</h2>
-              {prefilled && !paymentTouched && <span className="label-note">הושלם מהקבלה האחרונה של הלקוח</span>}
+          <section className="nr-section" aria-labelledby={paymentTitleId}>
+            <div className="nr-section-head">
+              <h2 id={paymentTitleId} className="nr-section-title">
+                אמצעי תשלום
+              </h2>
+              {(showPrefilled || fields.length > 0) && (
+                <span id={paymentNoteId} className="nr-note" role="status">
+                  {showPrefilled ? "הושלם מהקבלה האחרונה של הלקוח" : "הפרטים רשות ומודפסים כפי שהוזנו"}
+                </span>
+              )}
             </div>
-            <div className="segmented segmented-compact" role="group" aria-label="אמצעי תשלום">
+            {/* Native radios: one Tab stop, arrow keys move and select, the browser handles RTL. */}
+            <div
+              className="nr-methods"
+              role="radiogroup"
+              aria-labelledby={paymentTitleId}
+              aria-describedby={describe((showPrefilled || fields.length > 0) && paymentNoteId)}
+            >
               {PAYMENT_METHODS.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  aria-pressed={method === m}
-                  onClick={() => (setMethod(m), setPaymentTouched(true), clear("paymentMethod"))}
-                >
-                  {PAYMENT_METHOD_DEFS[m].label}
-                </button>
+                <label key={m} className="nr-method">
+                  <input
+                    type="radio"
+                    name={`${ids.payment}-method`}
+                    value={m}
+                    checked={method === m}
+                    onChange={() => (setMethod(m), setPaymentTouched(true), clear("paymentMethod"))}
+                  />
+                  <span>{PAYMENT_METHOD_DEFS[m].label}</span>
+                </label>
               ))}
             </div>
 
             {/* Only the fields this method uses; cash has none. */}
             {fields.length > 0 && (
-              <div className={fields.length > 1 ? "rf-payment-fields" : "rf-payment-fields rf-payment-single"}>
+              <div className={`nr-payment-fields${fields.length === 1 ? (fields[0]?.multiline ? " is-wide" : " is-single") : ""}`}>
                 {fields.map(({ field, label, multiline }) => {
                   const key = FIELD_KEYS[field];
-                  const id = `${ids.amount}-${field}`;
+                  const id = `${ids.payment}-${field}`;
+                  const errorId = `${id}-error`;
                   const common = {
                     id,
                     value: payment[field],
                     "aria-invalid": errors[key] ? true : undefined,
+                    "aria-describedby": describe(errors[key] && errorId),
                     onChange: (e: { target: { value: string } }) => (
                       setPayment((p) => ({ ...p, [field]: e.target.value })), setPaymentTouched(true), clear(key)
                     ),
@@ -358,12 +405,18 @@ export function NewReceiptPage() {
                     <div key={field} className="field">
                       <label htmlFor={id}>{label}</label>
                       {multiline ? (
-                        <textarea {...common} className="input input-compact" rows={1} maxLength={200} />
+                        <textarea {...common} className="input nr-textarea" rows={1} maxLength={200} />
                       ) : (
-                        <input {...common} className="input ltr" autoComplete="off" maxLength={field === "payment_reference" ? 200 : 30} />
+                        <input
+                          {...common}
+                          className="input ltr"
+                          autoComplete="off"
+                          inputMode={field === "bank_code" || field === "branch" ? "numeric" : undefined}
+                          maxLength={field === "payment_reference" ? 200 : 30}
+                        />
                       )}
                       {errors[key] && (
-                        <span className="field-error" role="alert">
+                        <span id={errorId} className="field-error" role="alert">
                           {errors[key]}
                         </span>
                       )}
@@ -372,53 +425,55 @@ export function NewReceiptPage() {
                 })}
               </div>
             )}
-            {fields.length > 0 && <p className="rf-footnote">פרטי התשלום אינם חובה ומודפסים כפי שהוזנו.</p>}
           </section>
 
-          <section className="rf-section rf-section-quiet">
+          <section className="nr-section nr-section-quiet">
             {noteOpen || internalNote ? (
               <div className="field">
-                <div className="label-row">
+                <div className="nr-label-row">
                   <label htmlFor={ids.note}>הערה פרטית</label>
-                  <span className="label-note">לא מודפסת · לא ניתנת לשינוי אחרי ההפקה</span>
+                  <span id={noteNoteId} className="nr-note">
+                    לא מודפסת · לא ניתנת לשינוי אחרי ההפקה
+                  </span>
                 </div>
                 <textarea
                   id={ids.note}
                   ref={noteRef}
-                  className="input input-compact"
+                  className="input nr-textarea"
                   rows={2}
                   maxLength={1000}
                   value={internalNote}
                   aria-invalid={errors.internalNote ? true : undefined}
+                  aria-describedby={describe(noteNoteId, errors.internalNote && noteErrorId)}
                   onChange={(e) => (setInternalNote(e.target.value), clear("internalNote"))}
                 />
                 {errors.internalNote && (
-                  <span className="field-error" role="alert">
+                  <span id={noteErrorId} className="field-error" role="alert">
                     {errors.internalNote}
                   </span>
                 )}
               </div>
             ) : (
-              <button type="button" className="link-button disclosure" onClick={() => setNoteOpen(true)}>
+              <button type="button" className="link-button nr-disclosure" aria-expanded="false" onClick={() => setNoteOpen(true)}>
                 + הערה פרטית <span className="muted">(לא מודפסת בקבלה)</span>
               </button>
             )}
           </section>
         </div>
 
-        <aside className="receipt-aside" aria-label="סיכום והפקה">
-          <div className="card summary-card">
-            <div className="summary-head">
-              <span className="summary-label">סכום הקבלה</span>
-              <span className={amountValid ? "summary-amount" : "summary-amount is-empty"}>
+        <aside className="nr-aside" aria-label="סיכום והפקה">
+          <div className="card nr-summary">
+            <div className="nr-sum-head">
+              <span className="nr-sum-label">סכום הקבלה</span>
+              <span className={amountValid ? "nr-sum-amount" : "nr-sum-amount is-empty"}>
                 <bdi dir="ltr">{amountValid ? formatMoney(amountAgorot!) : "₪ 0.00"}</bdi>
               </span>
-              <span className={customer ? "summary-customer" : "summary-customer is-empty"}>
+              <span className={customer ? "nr-sum-customer" : "nr-sum-customer is-empty"}>
                 {customer ? <bdi>{customer.name}</bdi> : "לא נבחר לקוח"}
               </span>
             </div>
 
-            <dl className="summary-list">
+            <dl className="nr-sum-list">
               <div>
                 <dt>תשלום</dt>
                 <dd>
@@ -446,21 +501,30 @@ export function NewReceiptPage() {
             </dl>
 
             {formError && (
-              <div className="notice notice-error summary-error" role="alert">
+              <div className="notice notice-error nr-error" role="alert">
                 {formError}
               </div>
             )}
 
-            <div className="summary-actions">
-              <button type="submit" className="btn btn-primary btn-lg" disabled={busy !== null}>
+            <div className="nr-actions">
+              <button type="submit" className="btn btn-primary nr-issue" disabled={busy !== null} aria-keyshortcuts="Control+Enter">
                 {busy === "check" ? "בודק…" : "הפקת קבלה"}
               </button>
-              <button type="button" className="btn btn-quiet" onClick={() => void preview()} disabled={busy !== null}>
-                {busy === "preview" ? "מכין טיוטה…" : "תצוגה מקדימה"}
+              <button type="button" className="btn nr-preview" onClick={() => void preview()} disabled={busy !== null}>
+                {busy === "preview" ? (
+                  "מכין טיוטה…"
+                ) : (
+                  <>
+                    תצוגה מקדימה
+                    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M14 4h6v6M20 4l-8.5 8.5M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10" />
+                    </svg>
+                  </>
+                )}
               </button>
             </div>
-            <p className="summary-foot">
-              התצוגה המקדימה היא טיוטה ואינה צורכת מספר.
+            <p className="nr-sum-foot">
+              טיוטה בלשונית חדשה · אינה צורכת מספר.
               {previewUrl && (
                 <>
                   {" "}
