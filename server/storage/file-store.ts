@@ -39,13 +39,25 @@ export class LocalFileStore implements FileStore {
     const abs = this.resolve(relPath);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     const fd = fs.openSync(abs, "wx"); // throws EEXIST instead of overwriting
+    // From here on the file is ours ("wx" created it): if any step fails, a partial file must not
+    // stay behind and block the next attempt at the same path.
     try {
-      fs.writeSync(fd, data);
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
+      try {
+        fs.writeSync(fd, data);
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.chmodSync(abs, 0o444); // read-only on disk as a second guard
+    } catch (err) {
+      try {
+        fs.chmodSync(abs, 0o666);
+        fs.unlinkSync(abs);
+      } catch {
+        // the original error matters more; the startup check deals with anything left
+      }
+      throw err;
     }
-    fs.chmodSync(abs, 0o444); // read-only on disk as a second guard
   }
 
   read(relPath: string): Buffer {

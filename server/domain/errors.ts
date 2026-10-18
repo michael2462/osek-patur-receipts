@@ -26,6 +26,14 @@ const TRIGGER_MESSAGES: [RegExp, string][] = [
 
 export function translateDbError(err: unknown): DomainError | null {
   if (!(err instanceof Error) || !/^SqliteError$/.test(err.constructor.name)) return null;
+  // Not a rule violation: the database itself is unavailable (locked by another program, disk full or failing).
+  const code = String((err as { code?: unknown }).code ?? "");
+  if (code.startsWith("SQLITE_BUSY") || code.startsWith("SQLITE_LOCKED")) {
+    return new DomainError("db_busy", "מסד הנתונים תפוס על ידי תוכנה אחרת (למשל עותק נוסף של האפליקציה). הפעולה לא בוצעה; אפשר לנסות שוב.", 503);
+  }
+  if (code.startsWith("SQLITE_FULL") || code.startsWith("SQLITE_IOERR")) {
+    return new DomainError("db_io", "שגיאת דיסק בכתיבה למסד הנתונים (אולי הדיסק מלא). הפעולה לא בוצעה.", 500);
+  }
   for (const [re, msg] of TRIGGER_MESSAGES) {
     if (re.test(err.message)) return new DomainError("integrity", msg, 409);
   }

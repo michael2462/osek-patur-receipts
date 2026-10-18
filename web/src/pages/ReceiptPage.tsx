@@ -110,7 +110,7 @@ export function ReceiptPage() {
             </strong>
           </Detail>
           <Detail label="אמצעי תשלום">{PAYMENT_METHOD_DEFS[receipt.paymentMethod].label}</Detail>
-          <Detail label="פרטי תשלום" wide>
+          <Detail label="פרטי תשלום" wide multiline>
             {details ? <bdi>{details}</bdi> : null}
           </Detail>
           <Detail label="תיאור" wide multiline>
@@ -132,9 +132,9 @@ export function ReceiptPage() {
             </span>
             <span className="original-file-text">
               <strong>קובץ המקור</strong>
-              <bdi>{receipt.pdfFileName}</bdi>
+              <bdi dir="ltr">{receipt.pdfFileName}</bdi>
               <span>
-                SHA-256 <bdi dir="ltr" title={receipt.pdfSha256}>{receipt.pdfSha256.slice(0, 16)}…</bdi> · ההורדה מחזירה תמיד את
+                <span className="nowrap">SHA-256</span> <bdi dir="ltr" title={receipt.pdfSha256}>{receipt.pdfSha256.slice(0, 16)}…</bdi> · ההורדה מחזירה תמיד את
                 הקובץ שנשמר בהפקה, אחרי בדיקת התאמה.
               </span>
             </span>

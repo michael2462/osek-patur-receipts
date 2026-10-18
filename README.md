@@ -28,8 +28,9 @@ Everything lives in `data/`, which is never committed:
 | `archive/YYYY/MM/` | Issued PDFs, filed by payment month |
 | `assets/` | Logo and signature, stored by content hash |
 | `backups/` | A daily snapshot, plus one before each migration |
-| `quarantine/` | Files left by an interrupted issue, moved aside at startup (`NOT-ISSUED_…`). They were never issued; keep them for inspection or delete them |
+| `tmp/issuing/` | A receipt's PDF while it is being issued; moved into `archive/` after the commit |
+| `quarantine/` | Files of issues interrupted before they committed, moved aside at startup (`NOT-ISSUED_…`). They were never issued; keep them for inspection or delete them |
 
-Set `DATA_DIR` to move it elsewhere. **Back up the whole `data/` folder.**
+Set `DATA_DIR` to move it elsewhere. **Back up the whole `data/` folder**, and restore `app.db` and `archive/` together: the automatic backups in `backups/` hold the database only. If the database is ever older than the archive, the app shows a banner and refuses to issue any number that already has a file, so no number is used twice.
 
 Issued receipts can't be edited or deleted. The database itself enforces this (see `server/db/migrations/001_init.sql`).

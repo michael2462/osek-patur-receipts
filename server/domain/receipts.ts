@@ -6,14 +6,17 @@
  *      never issue twice.
  *   3. Render the original PDF with the next number, in memory. A failure here changes nothing.
  *   4. In one BEGIN IMMEDIATE transaction: re-check the number, insert the row (the DB trigger
- *      advances the counter), write the archive file with exclusive create + fsync + read-only,
+ *      advances the counter), write the PDF to tmp/issuing/<token>.pdf with exclusive create + fsync,
  *      and read it back to verify its hash. Then commit.
- *   5. If anything in step 4 fails, the transaction rolls back (no number is used) and the file,
- *      which no committed row refers to, is deleted.
+ *   5. After the commit, move the file into archive/ (read-only on disk).
+ *   6. If anything in step 4 fails, the transaction rolls back (no number is used) and the pending
+ *      file is deleted.
  *
- * A crash between writing the file and committing leaves an archive file with no row. The startup
- * check (issue-recovery.ts) moves such files to quarantine/, so the number they show can be used
- * by the next real receipt. A committed row always has its file: the file is written first.
+ * So a receipt file in archive/ always belongs to a committed receipt. A crash before commit leaves
+ * only a pending file with no row; one right after commit leaves a pending file whose row exists. The
+ * startup check (issue-recovery.ts) quarantines the first and finishes the move for the second. An
+ * archive file with no row therefore means the database is behind the archive, and issuing refuses
+ * any number that could repeat one of those files.
  */
 import crypto from "node:crypto";
 import { z } from "zod";
@@ -29,7 +32,7 @@ import type {
   ReceiptCheck,
   ReceiptSummary,
 } from "../../shared/api-types.js";
-import { formatDate, formatMoney, todayInIsrael } from "../../shared/format.js";
+import { addDays, formatDate, formatMoney, todayInIsrael } from "../../shared/format.js";
 import { PAYMENT_METHODS, allowedFields, type PaymentMethod } from "../../shared/payment-methods.js";
 import { RECEIPT_TEMPLATE_VERSION, type ReceiptDocument, type ReceiptImage } from "../pdf/receipt-template.js";
 import { renderReceiptPdf } from "../pdf/receipt-pdf.js";
@@ -37,6 +40,7 @@ import { getNextReceiptNumber, getSettings, readAsset } from "./settings.js";
 import { snapshotCustomer } from "./customers.js";
 import { DomainError } from "./errors.js";
 import { audit } from "./audit.js";
+import { assertArchiveNotAhead, finalizePending, pendingPath } from "./issue-recovery.js";
 
 export interface ReceiptDeps {
   db: DB;
@@ -46,9 +50,14 @@ export interface ReceiptDeps {
 
 /** Test-only fault injection, to prove the rollback paths. */
 export interface IssueFaults {
-  /** Runs inside the transaction, after the archive file is written and before commit. */
+  /** Runs inside the transaction, after the pending file is written and before commit. */
   afterFileWritten?: () => void;
+  /** Runs after the commit, before the file is moved into the archive. */
+  afterCommit?: () => void;
 }
+
+/** Latest post-dated cheque accepted, in days after the issue date. A guard against typos (2062 for 2026). */
+const MAX_CHEQUE_DAYS_AHEAD = 366;
 
 /** Largest single receipt accepted: ₪10,000,000. A guard against typos, not a business rule. */
 export const MAX_AMOUNT_AGOROT = 1_000_000_000;
@@ -59,7 +68,7 @@ export const MAX_AMOUNT_AGOROT = 1_000_000_000;
 
 const optionalText = (max: number) =>
   z
-    .string()
+    .string("טקסט לא תקין")
     .trim()
     .max(max, `עד ${max} תווים`)
     .nullable()
@@ -73,14 +82,17 @@ const isoDate = z
   .refine((d) => d >= "2000-01-01", "תאריך לא תקין");
 
 const receiptSchema = z.object({
-  issueToken: z.uuid("מזהה הפקה לא תקין").optional(),
+  issueToken: z
+    .uuid("מזהה הפקה לא תקין")
+    .transform((t) => t.toLowerCase())
+    .optional(),
   customerId: z.number("יש לבחור לקוח").int("יש לבחור לקוח").positive("יש לבחור לקוח"),
   paymentDate: isoDate,
   amountAgorot: z
     .number("יש להזין סכום")
+    .max(MAX_AMOUNT_AGOROT, `הסכום גבוה מ־${formatMoney(MAX_AMOUNT_AGOROT)}`) // first: a huge number is "too high", not "not whole"
     .int("סכום לא תקין: עד שתי ספרות אחרי הנקודה")
-    .positive("הסכום חייב להיות גדול מאפס")
-    .max(MAX_AMOUNT_AGOROT, `הסכום גבוה מ־${formatMoney(MAX_AMOUNT_AGOROT)}`),
+    .positive("הסכום חייב להיות גדול מאפס"),
   paymentMethod: z.enum(PAYMENT_METHODS, "יש לבחור אמצעי תשלום"),
   bankCode: optionalText(20),
   branch: optionalText(20),
@@ -88,7 +100,7 @@ const receiptSchema = z.object({
   paymentReference: optionalText(200),
   description: optionalText(500),
   internalNote: optionalText(1000),
-});
+}, "הבקשה אינה תקינה.");
 
 type ParsedInput = z.output<typeof receiptSchema>;
 
@@ -152,6 +164,8 @@ function prepare(db: DB, input: ParsedInput, now: Date): Prepared {
   const fields: Record<string, string> = {};
   if (input.paymentDate > issueDate && input.paymentMethod !== "cheque") {
     fields.paymentDate = "תאריך התשלום לא יכול להיות אחרי תאריך ההפקה (היום). רק צ'ק דחוי יכול להיות עתידי.";
+  } else if (input.paymentDate > addDays(issueDate, MAX_CHEQUE_DAYS_AHEAD)) {
+    fields.paymentDate = "צ'ק דחוי יכול להיות עד שנה קדימה. יש לבדוק את התאריך.";
   }
   if (Object.keys(fields).length) throw validationError(fields);
 
@@ -389,13 +403,23 @@ export function listReceipts(db: DB): ReceiptSummary[] {
   return rows.map(toSummary);
 }
 
-/** A replay must be the same request: a token reused for different data is refused, not merged. */
+/**
+ * A replay must be the same request: a token reused for different data is refused, not merged. Every
+ * stored field the form sends is compared (after the same normalisation), so a retry with an edited
+ * description or reference is told plainly that the form already produced a receipt with other details.
+ */
 function assertSameRequest(row: ReceiptRow, input: ParsedInput): void {
   const same =
     row.customer_id === input.customerId &&
     row.amount_agorot === input.amountAgorot &&
     row.payment_date === input.paymentDate &&
-    row.payment_method === input.paymentMethod;
+    row.payment_method === input.paymentMethod &&
+    row.bank_code === input.bankCode &&
+    row.branch === input.branch &&
+    row.account_number === input.accountNumber &&
+    row.payment_reference === input.paymentReference &&
+    row.description === input.description &&
+    row.internal_note === input.internalNote;
   if (!same) {
     throw new DomainError(
       "token_conflict",
@@ -422,6 +446,7 @@ export async function issueReceipt(deps: ReceiptDeps, body: unknown, faults: Iss
     const issuedAt = new Date();
     const p = prepare(db, input, issuedAt);
     const number = getNextReceiptNumber(db);
+    assertArchiveNotAhead(db, files, number);
 
     // Rendered before any write: if Chrome fails, nothing has changed and no number is used.
     const pdfFailed = () => new DomainError("pdf_failed", "יצירת קובץ ה-PDF נכשלה. הקבלה לא הופקה ולא נצרך מספר.", 500);
@@ -436,9 +461,9 @@ export async function issueReceipt(deps: ReceiptDeps, body: unknown, faults: Iss
     if (bytes.length < 100 || bytes.subarray(0, 5).toString("latin1") !== "%PDF-") throw pdfFailed();
     const hash = sha256(bytes);
     const relPath = archivePath(input.paymentDate, number, p.customer.name);
+    const pending = pendingPath(token);
     const stamp = issuedAt.toISOString();
 
-    let written = false;
     let id: number;
     try {
       id = db
@@ -446,6 +471,8 @@ export async function issueReceipt(deps: ReceiptDeps, body: unknown, faults: Iss
           if (getNextReceiptNumber(db) !== number) {
             throw new DomainError("number_changed", "מספור הקבלות השתנה בזמן ההפקה. הקבלה לא הופקה; אפשר לנסות שוב.", 409);
           }
+          assertArchiveNotAhead(db, files, number); // e.g. a file that appeared while rendering
+          if (files.exists(relPath)) throw new Error(`archive path already exists: ${relPath}`); // never overwritten (I9)
           const result = db
             .prepare(
               `INSERT INTO receipts (series, number, source_system, issue_token, template_version, issue_date, issued_at,
@@ -482,24 +509,37 @@ export async function issueReceipt(deps: ReceiptDeps, body: unknown, faults: Iss
           const newId = Number(result.lastInsertRowid);
           audit(db, "receipt", newId, "issued", { number, path: relPath, sha256: hash, warnings: p.warnings });
 
-          // The file is written last inside the transaction, so a failure to write rolls the row back.
-          files.writeNew(relPath, bytes);
-          written = true;
+          // Written last inside the transaction, so a failure to write rolls the row back. It goes to
+          // tmp/issuing/ first: the archive only ever receives files of committed receipts.
+          files.writeNew(pending, bytes);
           faults.afterFileWritten?.();
-          if (sha256(files.read(relPath)) !== hash) throw new Error("archive file does not match what was written");
+          if (sha256(files.read(pending)) !== hash) throw new Error("pending file does not match what was written");
           return newId;
         })
         .immediate();
     } catch (err) {
-      // Rolled back: the number is free again, so the file must not stay behind. Double-check that
-      // no committed row refers to it before deleting.
-      if (written && !db.prepare("SELECT 1 FROM receipts WHERE pdf_path = ?").get(relPath)) {
-        files.removeUncommitted(relPath);
+      // Rolled back: the number is free again and the token unused, so its pending file must go.
+      if (!db.prepare("SELECT 1 FROM receipts WHERE issue_token = ?").get(token)) {
+        try {
+          files.removeUncommitted(pending);
+        } catch (cleanupErr) {
+          console.error("could not delete the pending file of a rolled-back issue (the startup check will):", cleanupErr);
+        }
       }
       if (err instanceof DomainError) throw err;
       if (err instanceof Error && /^SqliteError$/.test(err.constructor.name)) throw err; // translated by the error handler
       console.error("receipt issue rolled back:", err);
       throw new DomainError("issue_failed", "ההפקה נכשלה ולא הושלמה. הקבלה לא הופקה ולא נצרך מספר.", 500);
+    }
+
+    // Committed: the receipt exists. Moving its file into the archive can still fail (a locked folder,
+    // antivirus); then it stays verified in tmp/issuing/, and the next download or start moves it.
+    try {
+      faults.afterCommit?.();
+      files.moveExclusive(pending, relPath);
+      files.ensureReadOnly(relPath);
+    } catch (err) {
+      console.error(`receipt ${number} is issued; moving its file into the archive failed and will be retried:`, err);
     }
     return { receipt: getReceipt(db, id), replayed: false };
   });
@@ -519,7 +559,16 @@ export function readReceiptPdf(db: DB, files: FileStore, id: number): { data: Bu
       "קובץ המקור של הקבלה חסר או שונה מהקובץ שנשמר בהפקה, ולכן לא יוחזר. יש לשחזר את תיקיית הנתונים מגיבוי.",
       500,
     );
-  if (!files.exists(row.pdf_path)) throw broken();
+  if (!files.exists(row.pdf_path)) {
+    // Issued, but its file may still be waiting to be moved into the archive (see issueReceipt).
+    try {
+      if (!finalizePending(files, row)) throw broken();
+    } catch (err) {
+      if (err instanceof DomainError) throw err;
+      console.error(`moving receipt ${row.number}'s file into the archive failed:`, err);
+      throw broken();
+    }
+  }
   const data = files.read(row.pdf_path);
   if (sha256(data) !== row.pdf_sha256) throw broken();
   audit(db, "receipt", id, "downloaded");

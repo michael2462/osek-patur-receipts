@@ -248,8 +248,16 @@ export interface LastPayment {
 export interface IntegrityReport {
   checkedAt: string;
   receiptsChecked: number;
-  /** Archive files that no committed receipt refers to (left by an interrupted issue), moved aside. */
+  /** Files of issues that never committed (left in tmp/issuing/ by a crash), moved aside. */
   quarantined: string[];
+  /** Committed receipts whose file was still waiting in tmp/issuing/ (a crash right after commit), now moved into the archive. */
+  recovered: string[];
+  /**
+   * Receipt files in the archive that the database has no record of: the database is older than the
+   * archive (e.g. restored from an older backup). Never moved or deleted. While any of them carries a
+   * number at or above the next receipt number, issuing is refused, so a number is never used twice.
+   */
+  unrecorded: { path: string; number: number }[];
   /** Committed receipts whose stored original is missing or no longer matches its hash. */
   problems: { receiptId: number; number: number; path: string; problem: "missing" | "hash_mismatch" }[];
 }

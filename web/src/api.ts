@@ -130,6 +130,6 @@ export function archiveSearch(query: ArchiveQuery | Partial<Record<keyof Archive
   return q;
 }
 
-export const receiptPdfUrl =(id: number, download = false) => `/api/receipts/${id}/pdf${download ? "?download=1" : ""}`;
+export const receiptPdfUrl = (id: number, download = false) => `/api/receipts/${id}/pdf${download ? "?download=1" : ""}`;
 
 export const assetUrl = (sha: string) => `/api/assets/${sha}`;

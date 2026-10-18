@@ -86,7 +86,7 @@ describe("crash during issuance", () => {
     crashDuringIssue("during-render");
     const s = restart();
     const health = (await s.app.inject({ method: "GET", url: "/api/health" })).json();
-    expect(health.integrity).toMatchObject({ quarantined: [], problems: [] });
+    expect(health.integrity).toMatchObject({ quarantined: [], recovered: [], unrecorded: [], problems: [] });
     expect(s.counter()).toBe(800005);
     expect(s.files.list("archive")).toEqual([]);
     expect((await s.app.inject({ method: "POST", url: "/api/receipts", payload: issueBody() })).json().receipt.number).toBe(800005);
@@ -95,17 +95,19 @@ describe("crash during issuance", () => {
 
   it("after the file was written, before commit: the row is gone, the file is quarantined, 800005 is reused", async () => {
     const token = crashDuringIssue("after-file-write");
-    // What the crash left: a file in the archive and no committed row.
+    // What the crash left: a pending file, nothing in the archive, and no committed row.
     const files = new LocalFileStore(dataDir);
-    expect(files.list("archive")).toEqual([target()]);
+    expect(files.list("tmp/issuing")).toEqual([`tmp/issuing/${token}.pdf`]);
+    expect(files.list("archive")).toEqual([]);
 
     const s = restart();
     expect(s.receipts()).toEqual([]);
     expect(s.counter()).toBe(800005);
     const health = (await s.app.inject({ method: "GET", url: "/api/health" })).json();
-    expect(health.integrity.problems).toEqual([]);
-    expect(health.integrity.quarantined).toEqual([expect.stringMatching(/^quarantine\/NOT-ISSUED_.*_800005_לקוח-קריסה\.pdf$/)]);
+    expect(health.integrity).toMatchObject({ problems: [], unrecorded: [], recovered: [] });
+    expect(health.integrity.quarantined).toEqual([`quarantine/NOT-ISSUED_${health.integrity.checkedAt.replace(/[:.]/g, "-")}_${token}.pdf`]);
     expect(s.files.list("archive")).toEqual([]);
+    expect(s.files.list("tmp/issuing")).toEqual([]);
     expect(s.files.list("quarantine")).toHaveLength(1);
 
     // Retrying the very same request (same token) issues it properly now.
@@ -117,13 +119,27 @@ describe("crash during issuance", () => {
     await s.app.close();
   }, 90_000);
 
+  it("after commit, before the file was moved into the archive: the move is finished at startup", async () => {
+    const token = crashDuringIssue("before-move");
+    const s = restart();
+    expect(s.receipts()).toEqual([{ number: 800005, pdf_path: target() }]);
+    const health = (await s.app.inject({ method: "GET", url: "/api/health" })).json();
+    expect(health.integrity).toMatchObject({ receiptsChecked: 1, recovered: [target()], quarantined: [], unrecorded: [], problems: [] });
+    expect(s.files.list("archive")).toEqual([target()]);
+    expect(s.files.list("tmp/issuing")).toEqual([]);
+    const retry = await s.app.inject({ method: "POST", url: "/api/receipts", payload: issueBody(token) });
+    expect(retry.json()).toMatchObject({ replayed: true, receipt: { number: 800005 } });
+    expect(s.counter()).toBe(800006);
+    await s.app.close();
+  }, 90_000);
+
   it("right after commit: the receipt and its file are intact, and a retry replays instead of issuing again", async () => {
     const token = crashDuringIssue("after-commit");
     const s = restart();
     expect(s.receipts()).toEqual([{ number: 800005, pdf_path: target() }]);
     expect(s.counter()).toBe(800006);
     const health = (await s.app.inject({ method: "GET", url: "/api/health" })).json();
-    expect(health.integrity).toMatchObject({ receiptsChecked: 1, quarantined: [], problems: [] });
+    expect(health.integrity).toMatchObject({ receiptsChecked: 1, quarantined: [], recovered: [], unrecorded: [], problems: [] });
 
     // The browser never got the answer, so it retries with the same token: no second receipt.
     const retry = await s.app.inject({ method: "POST", url: "/api/receipts", payload: issueBody(token) });

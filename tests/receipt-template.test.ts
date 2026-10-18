@@ -174,6 +174,16 @@ describe("receipt template: RTL and safety", () => {
     expect(html).toContain("<bdi>לקוחה לדוגמה בע&quot;מ</bdi>");
   });
 
+  it("gives each line of multi-line free text its own direction", () => {
+    const html = renderReceiptHtml({
+      ...typicalReceipt,
+      description: 'Website redesign\nשעות עבודה: 12, תעריף 150 ש"ח\nחודש 09/2026',
+      payments: [{ ...typicalReceipt.payments[0]!, method: "other", bankCode: null, branch: null, accountNumber: null, reference: "שורה ראשונה\nLine two 123" }],
+    });
+    expect(html).toContain("<p><bdi>Website redesign</bdi><br><bdi>שעות עבודה: 12, תעריף 150 ש&quot;ח</bdi><br><bdi>חודש 09/2026</bdi></p>");
+    expect(html).toContain("<bdi>שורה ראשונה</bdi><br><bdi>Line two 123</bdi>");
+  });
+
   it("escapes all data, so names can't inject markup", () => {
     const html = renderReceiptHtml({
       ...typicalReceipt,

@@ -311,6 +311,9 @@ tbody:first-of-type .archive-group th {
 }
 
 .archive-years button {
+  min-height: 30px;
+  padding: 0 var(--s-12);
+  font-size: var(--fs-13);
   font-variant-numeric: tabular-nums;
 }
 

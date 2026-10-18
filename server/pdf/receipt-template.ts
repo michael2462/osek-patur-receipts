@@ -9,7 +9,9 @@ import { PAYMENT_METHOD_DEFS, paymentDetailSegments, type PaymentMethod } from "
 import { fontFaceCss, PDF_FONT_FAMILY } from "./fonts.js";
 
 /** Stored on each issued receipt (receipts.template_version). Bump on any visible layout change. */
-export const RECEIPT_TEMPLATE_VERSION = 1;
+// 2: line breaks in "other" payment details are printed (they used to run together on one line); every
+//    line of free text is its own direction isolate.
+export const RECEIPT_TEMPLATE_VERSION = 2;
 
 /**
  * draft: a preview. Number 000000, "(טיוטה)", a watermark and a footer notice on every page; never stored.
@@ -107,6 +109,11 @@ export function esc(text: string): string {
 const iso = (text: string) => `<bdi>${esc(text)}</bdi>`;
 /** Isolated left-to-right run (numbers, dates, amounts, emails, phones, references). */
 const ltr = (text: string) => `<bdi dir="ltr">${esc(text)}</bdi>`;
+/**
+ * Multi-line free text: one isolate per line, joined with <br>, so every line break is printed (also
+ * where the cell has no `white-space: pre-line`) and each line takes its direction from its own text.
+ */
+export const isoLines = (text: string) => text.split(/\r?\n/).map(iso).join("<br>");
 
 const imgSrc = (img: ReceiptImage) => `data:${img.mime};base64,${img.data.toString("base64")}`;
 
@@ -121,7 +128,7 @@ function paymentRow(p: ReceiptPayment): string {
     account_number: p.accountNumber,
     payment_reference: p.reference,
   })
-    .map((s) => (s.label ? `${esc(s.label)} ${ltr(s.value)}` : iso(s.value)))
+    .map((s) => (s.label ? `${esc(s.label)} ${ltr(s.value)}` : isoLines(s.value)))
     .join(" / ");
   return (
     `<tr class="payment">` +
@@ -198,7 +205,7 @@ table.payments {
 .payments tr.payment, .payments tbody.totals { break-inside: avoid; }
 .notes { display: grid; grid-template-columns: 67pt 1fr; margin-top: 17pt; orphans: 2; widows: 2; }
 .notes h2 { margin: 0; font-size: 10pt; font-weight: 700; text-decoration: underline; text-underline-offset: 2pt; }
-.notes p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.notes p { margin: 0; overflow-wrap: anywhere; }
 .signature {
   margin-top: auto;
   padding-top: 24pt;
@@ -300,7 +307,7 @@ ${continuationHeaderCss(doc)}
 <tbody>${doc.payments.map(paymentRow).join("")}</tbody>
 <tbody class="totals">${totals}</tbody>
 </table>
-${description ? `<section class="notes"><h2>הערות:</h2><p>${iso(description)}</p></section>` : ""}
+${description ? `<section class="notes"><h2>הערות:</h2><p>${isoLines(description)}</p></section>` : ""}
 <footer class="signature">
 <span class="sig-label">חתימה:</span>
 <span class="sig-line">${doc.signature ? `<img src="${imgSrc(doc.signature)}" alt="">` : ""}</span>

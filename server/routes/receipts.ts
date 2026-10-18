@@ -15,6 +15,7 @@ import {
 } from "../domain/receipts.js";
 import { DomainError } from "../domain/errors.js";
 import { getReceiptArchive, parseArchiveQuery } from "../domain/receipt-archive.js";
+import { assertArchiveNotAhead } from "../domain/issue-recovery.js";
 
 function parseId(raw: string): number {
   const id = Number(raw);
@@ -56,7 +57,12 @@ export function receiptRoutes(app: FastifyInstance, deps: { db: DB; files: FileS
   });
 
   // Validation, warnings and the summary shown in the confirmation dialog.
-  app.post("/api/receipts/check", async (req) => checkReceipt(db, req.body));
+  // Also refuses up front when issuing would be refused because the archive is ahead of the database.
+  app.post("/api/receipts/check", async (req) => {
+    const check = checkReceipt(db, req.body);
+    assertArchiveNotAhead(db, files, check.nextNumber);
+    return check;
+  });
 
   // A draft PDF of exactly what was entered. Nothing is stored and no number is used.
   app.post("/api/receipts/preview", async (req, reply) => {
@@ -79,7 +85,7 @@ export function receiptRoutes(app: FastifyInstance, deps: { db: DB; files: FileS
   app.get<IdParams & { Querystring: { download?: string } }>("/api/receipts/:id/pdf", async (req, reply) => {
     const { data, receipt } = readReceiptPdf(db, files, parseId(req.params.id));
     const ascii = `receipt-${receipt.number}.pdf`;
-    const kind = req.query.download ? "attachment" : "inline";
+    const kind = req.query.download === "1" ? "attachment" : "inline";
     return reply
       .headers(pdfHeaders(`${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(receipt.pdfFileName)}`))
       .header("Cache-Control", "private, no-cache")

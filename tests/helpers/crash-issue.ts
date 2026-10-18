@@ -3,7 +3,7 @@
  * itself with SIGKILL at the requested point, so nothing gets to clean up, exactly like a crash.
  *
  *   node --import tsx tests/helpers/crash-issue.ts <dataDir> <mode> <customerId> <paymentDate> <token>
- *   mode: during-render | after-file-write | after-commit
+ *   mode: during-render | after-file-write | before-move | after-commit
  */
 import path from "node:path";
 import { openDatabase } from "../../server/db/connection.js";
@@ -36,7 +36,10 @@ await issueReceipt(
     paymentReference: "777",
     description: "בדיקת קריסה",
   },
-  { afterFileWritten: mode === "after-file-write" ? () => crash("after-file-write") : undefined },
+  {
+    afterFileWritten: mode === "after-file-write" ? () => crash("after-file-write") : undefined,
+    afterCommit: mode === "before-move" ? () => crash("before-move") : undefined,
+  },
 );
 if (mode === "after-commit") crash("after-commit");
 process.stdout.write("NOT CRASHED\n");

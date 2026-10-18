@@ -108,7 +108,7 @@ export function ReceiptsPage() {
         {data && !nothingAtAll && (
           <>
             <div className="archive-period">
-              <div className="segmented segmented-compact archive-years" role="group" aria-label="בחירת שנה">
+              <div className="segmented archive-years" role="group" aria-label="בחירת שנה">
                 {data.years.map((y) => (
                   <button
                     key={y.year}

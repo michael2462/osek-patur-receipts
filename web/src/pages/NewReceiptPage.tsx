@@ -63,14 +63,20 @@ export function NewReceiptPage() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ReceiptCheck | null>(null);
   const [newCustomerOpen, setNewCustomerOpen] = useState(false);
+  // Set once an issue request got no answer: it may or may not have issued, and the next attempt with
+  // the same token will either show that receipt or issue this one. The dialog must say so.
+  const [responseLost, setResponseLost] = useState(false);
 
   useEffect(() => {
     api
       .listCustomers("active")
       .then((list) => {
         setCustomers(list);
+        // A preset customer that isn't active (archived, deleted, a bad link) is not selected.
+        const preset = customerId !== null && list.some((c) => c.id === customerId);
+        if (!preset) setCustomerId(null);
         // Start where the typing starts: the customer, or the amount when the customer is preset.
-        requestAnimationFrame(() => (customerId ? amountRef.current : customerRef.current)?.focus());
+        requestAnimationFrame(() => (preset ? amountRef.current : customerRef.current)?.focus());
       })
       .catch((e: ApiFailure) => setFormError(e.message));
   }, []); // once, on mount: customerId here is only the initial value
@@ -202,6 +208,7 @@ export function NewReceiptPage() {
       const e = err as ApiFailure;
       setConfirm(null);
       if (e.status === 0) {
+        setResponseLost(true);
         setFormError("לא התקבלה תשובה מהשרת, ולכן לא ידוע אם הקבלה הופקה. אפשר ללחוץ שוב על „הפקת קבלה”: אם היא כבר הופקה, תוצג הקבלה הקיימת ולא תופק נוספת.");
       } else if (e.body?.error === "token_conflict" && e.body.fields?.receiptId) {
         setErrors({});
@@ -538,7 +545,13 @@ export function NewReceiptPage() {
         </aside>
       </form>
 
-      <IssueDialog check={confirm} busy={busy === "issue"} onCancel={() => setConfirm(null)} onConfirm={() => void issue()} />
+      <IssueDialog
+        check={confirm}
+        retry={responseLost}
+        busy={busy === "issue"}
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => void issue()}
+      />
 
       <NewCustomerDialog
         open={newCustomerOpen}
@@ -561,11 +574,14 @@ export function NewReceiptPage() {
 
 function IssueDialog({
   check,
+  retry,
   busy,
   onCancel,
   onConfirm,
 }: {
   check: ReceiptCheck | null;
+  /** A previous attempt from this form got no answer and may already have issued the receipt. */
+  retry: boolean;
   busy: boolean;
   onCancel: () => void;
   onConfirm: () => void;
@@ -585,7 +601,13 @@ function IssueDialog({
       {check && (
         <>
           <div className="dialog-body">
-            <h2 id="issue-title">להפיק את הקבלה?</h2>
+            <h2 id="issue-title">{retry ? "לנסות שוב להפיק את הקבלה?" : "להפיק את הקבלה?"}</h2>
+            {retry && (
+              <div className="notice notice-info" role="status">
+                הניסיון הקודם לא קיבל תשובה מהשרת. אם הקבלה כבר הופקה בו, תוצג הקבלה הקיימת ולא תופק קבלה נוספת. אם לא,
+                היא תופק עכשיו.
+              </div>
+            )}
             <div className="issue-summary">
               <div className="issue-amount">
                 <bdi dir="ltr">{formatMoney(check.amountAgorot)}</bdi>
@@ -614,7 +636,8 @@ function IssueDialog({
               <div className="detail">
                 <dt>מספר קבלה</dt>
                 <dd>
-                  <bdi>{check.nextNumber}</bdi> <span className="muted">(יוקצה בהפקה)</span>
+                  <bdi>{check.nextNumber}</bdi>{" "}
+                  <span className="muted">{retry ? "(רק אם הקבלה לא הופקה בניסיון הקודם)" : "(יוקצה בהפקה)"}</span>
                 </dd>
               </div>
             </dl>

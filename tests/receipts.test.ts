@@ -5,7 +5,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../server/app.js";
 import { issueReceipt, archivePath, fileSlug } from "../server/domain/receipts.js";
 import { ChromePdfRenderer, findBrowserExecutable } from "../server/pdf/renderer.js";
@@ -53,6 +53,7 @@ const issue = (payload: unknown) => t.app.inject({ method: "POST", url: "/api/re
 const counter = () => t.db.prepare("SELECT next_number FROM receipt_counters").pluck().get() as number;
 const receiptCount = () => t.db.prepare("SELECT COUNT(*) FROM receipts").pluck().get() as number;
 const archiveFiles = () => t.files.list("archive");
+const pendingFiles = () => t.files.list("tmp/issuing");
 
 beforeEach(() => setup());
 afterEach(() => t.cleanup());
@@ -197,6 +198,33 @@ describe("validation", () => {
   });
 });
 
+describe("validation messages", () => {
+  it("answers malformed requests in Hebrew only", async () => {
+    const english = /[a-z]{4,}/i;
+    for (const payload of [undefined, [], { ...form(), description: 5 }, { ...form(), customerId: "x" }]) {
+      const res = await t.app.inject({ method: "POST", url: "/api/receipts/check", payload: payload as object });
+      expect(res.statusCode).toBe(400);
+      for (const msg of [res.json().message, ...Object.values(res.json().fields ?? {})]) expect(String(msg)).not.toMatch(english);
+    }
+  });
+
+  it("calls a huge amount too high, not 'not whole'", async () => {
+    const res = await t.app.inject({ method: "POST", url: "/api/receipts/check", payload: form({ amountAgorot: 1e21 }) });
+    expect(res.json().fields.amountAgorot).toContain("גבוה");
+  });
+
+  it("accepts a post-dated cheque up to a year ahead, not beyond", async () => {
+    const ahead = (n: number) => new Date(Date.parse(`${today}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+    const cheque = (date: string) =>
+      t.app.inject({ method: "POST", url: "/api/receipts/check", payload: form({ paymentMethod: "cheque", paymentDate: date }) });
+    expect((await cheque(ahead(300))).statusCode).toBe(200);
+    const far = await cheque(ahead(400));
+    expect(far.statusCode).toBe(400);
+    expect(far.json().fields.paymentDate).toContain("עד שנה");
+    expect((await cheque("9999-12-31")).statusCode).toBe(400);
+  });
+});
+
 describe("double clicks and retries (I8)", () => {
   it("two simultaneous requests with the same token issue one receipt", async () => {
     fake.delayMs = 50; // keep the first request busy rendering while the second arrives
@@ -222,6 +250,36 @@ describe("double clicks and retries (I8)", () => {
     expect(receiptCount()).toBe(1);
   });
 
+  it("a reused token with any stored field changed is refused, not answered with the old receipt", async () => {
+    const payload = form();
+    await issue(payload);
+    const edits = {
+      description: "תיאור אחר לגמרי",
+      paymentReference: "9999",
+      bankCode: "20",
+      branch: "0999",
+      accountNumber: "11111",
+      internalNote: "הערה אחרת",
+    };
+    for (const [field, value] of Object.entries(edits)) {
+      const res = await issue({ ...payload, [field]: value });
+      expect(res.statusCode, field).toBe(409);
+      expect(res.json().error).toBe("token_conflict");
+    }
+    // Whitespace the form trims anyway is not a difference.
+    expect((await issue({ ...payload, description: ` ${payload.description} ` })).statusCode).toBe(200);
+    expect(receiptCount()).toBe(1);
+  });
+
+  it("treats the same token in upper case as the same token", async () => {
+    const payload = form();
+    await issue(payload);
+    const res = await issue({ ...payload, issueToken: payload.issueToken.toUpperCase() });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().replayed).toBe(true);
+    expect(receiptCount()).toBe(1);
+  });
+
   it("simultaneous requests with different tokens get consecutive numbers", async () => {
     fake.delayMs = 20;
     const results = await Promise.all([1, 2, 3].map((i) => issue(form({ amountAgorot: i * 1000 }))));
@@ -235,6 +293,7 @@ describe("failures leave no trace and use no number", () => {
     expect(receiptCount()).toBe(0);
     expect(counter()).toBe(800005);
     expect(archiveFiles()).toEqual([]);
+    expect(pendingFiles()).toEqual([]);
   };
 
   it("PDF generation failure", async () => {
@@ -263,7 +322,8 @@ describe("failures leave no trace and use no number", () => {
     await expect(
       issueReceipt(deps, form(), {
         afterFileWritten: () => {
-          fileExisted = t.files.list("archive").length === 1;
+          // Not in the archive yet: only committed receipts' files ever get there.
+          fileExisted = pendingFiles().length === 1 && archiveFiles().length === 0;
           throw new Error("simulated failure between file write and commit");
         },
       }),
@@ -284,12 +344,28 @@ describe("failures leave no trace and use no number", () => {
     expect((await issue(form())).json().receipt.number).toBe(800010);
   });
 
+  it("a disk failure while writing leaves no partial file and does not block the next attempt", async () => {
+    const fsync = vi.spyOn(fs, "fsyncSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("EIO: i/o error, fsync"), { code: "EIO" });
+    });
+    try {
+      const res = await issue(form());
+      expect(res.statusCode).toBe(500);
+      expect(res.json().error).toBe("issue_failed");
+      nothingChanged();
+      expect((await issue(form())).json().receipt.number).toBe(800005);
+    } finally {
+      fsync.mockRestore();
+    }
+  });
+
   it("an existing file at the target path is never overwritten", async () => {
     const rel = archivePath(daysAgo(2), 800005, 'לקוחה לדוגמה בע"מ');
-    // Not via the archive check (that would quarantine it): simulate a file appearing during the issue.
+    // Simulate a file appearing during the issue.
     fake.duringRender = () => t.files.writeNew(rel, Buffer.from("someone else's file"));
     const res = await issue(form());
-    expect(res.statusCode).toBe(500);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toBe("archive_ahead_of_db");
     expect(receiptCount()).toBe(0);
     expect(counter()).toBe(800005);
     expect(t.files.read(rel).toString()).toBe("someone else's file");
@@ -415,26 +491,84 @@ describe("preview and check", () => {
 });
 
 describe("startup recovery", () => {
-  it("moves an archive file left by an interrupted issue aside, so the number and path are free again", async () => {
-    const rel = archivePath(daysAgo(2), 800005, 'לקוחה לדוגמה בע"מ');
-    t.files.writeNew(rel, Buffer.from("%PDF-1.4 left behind by a crash"));
+  it("moves the pending file of an issue that never committed aside, so the number is free again", async () => {
+    t.files.writeNew(`tmp/issuing/${crypto.randomUUID()}.pdf`, Buffer.from("%PDF-1.4 left behind by a crash"));
     const restarted = buildApp({ db: t.db, files: t.files, pdf: fake });
     const health = (await restarted.inject({ method: "GET", url: "/api/health" })).json();
     expect(health.integrity.quarantined).toHaveLength(1);
-    expect(health.integrity.quarantined[0]).toMatch(/^quarantine\/NOT-ISSUED_.*800005_/);
-    expect(health.integrity.problems).toEqual([]);
-    expect(archiveFiles()).toEqual([]);
+    expect(health.integrity.quarantined[0]).toMatch(/^quarantine\/NOT-ISSUED_/);
+    expect(health.integrity).toMatchObject({ problems: [], unrecorded: [], recovered: [] });
+    expect(pendingFiles()).toEqual([]);
     const res = await restarted.inject({ method: "POST", url: "/api/receipts", payload: form() });
     expect(res.json().receipt.number).toBe(800005);
-    expect(archiveFiles()).toEqual([rel]);
     expect(t.db.prepare("SELECT COUNT(*) FROM audit_events WHERE action = 'orphan_quarantined'").pluck().get()).toBe(1);
+  });
+
+  it("a committed receipt whose file was not yet moved: issued normally, the file is moved on download", async () => {
+    const deps = { db: t.db, files: t.files, pdf: fake };
+    const { receipt } = await issueReceipt(deps, form(), {
+      afterCommit: () => {
+        throw new Error("simulated locked archive folder");
+      },
+    });
+    expect(receipt.number).toBe(800005);
+    expect(archiveFiles()).toEqual([]);
+    expect(pendingFiles()).toHaveLength(1);
+
+    const dl = await t.app.inject({ method: "GET", url: `/api/receipts/${receipt.id}/pdf` });
+    expect(dl.statusCode).toBe(200);
+    expect(sha256(dl.rawPayload)).toBe(receipt.pdfSha256);
+    expect(archiveFiles()).toHaveLength(1);
+    expect(pendingFiles()).toEqual([]);
+  });
+
+  it("finishes the move into the archive at startup after a crash right after commit", async () => {
+    const deps = { db: t.db, files: t.files, pdf: fake };
+    const { receipt } = await issueReceipt(deps, form(), {
+      afterCommit: () => {
+        throw new Error("simulated crash point");
+      },
+    });
+    const restarted = buildApp({ db: t.db, files: t.files, pdf: fake });
+    const { integrity } = (await restarted.inject({ method: "GET", url: "/api/health" })).json();
+    const rel = archivePath(daysAgo(2), 800005, 'לקוחה לדוגמה בע"מ');
+    expect(integrity).toMatchObject({ recovered: [rel], quarantined: [], unrecorded: [], problems: [] });
+    expect(archiveFiles()).toEqual([rel]);
+    expect(sha256(t.files.read(rel))).toBe(receipt.pdfSha256);
+  });
+
+  it("never reuses a number when the database is older than the archive", async () => {
+    // What restoring an older app.db leaves: receipt files in the archive with no row.
+    const rel = archivePath(daysAgo(2), 800005, 'לקוחה לדוגמה בע"מ');
+    t.files.writeNew(rel, Buffer.from("%PDF-1.4 an issued receipt the restored database does not know"));
+    t.files.writeNew("archive/2026/10/desktop.ini", Buffer.from("[.ShellClassInfo]")); // not a receipt: ignored
+    const restarted = buildApp({ db: t.db, files: t.files, pdf: fake });
+    const { integrity } = (await restarted.inject({ method: "GET", url: "/api/health" })).json();
+    expect(integrity).toMatchObject({ unrecorded: [{ path: rel, number: 800005 }], quarantined: [], problems: [] });
+
+    // Left exactly where it is, and both the check and the issue refuse 800005.
+    const check = await restarted.inject({ method: "POST", url: "/api/receipts/check", payload: form() });
+    expect(check.statusCode).toBe(409);
+    expect(check.json().error).toBe("archive_ahead_of_db");
+    expect(check.json().message).toContain("800006");
+    const res = await restarted.inject({ method: "POST", url: "/api/receipts", payload: form() });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toBe("archive_ahead_of_db");
+    expect(receiptCount()).toBe(0);
+    expect(t.files.read(rel).toString()).toContain("an issued receipt");
+
+    // Raising the next number past it is the way forward when no newer database exists.
+    await restarted.inject({ method: "PUT", url: "/api/settings/receipt-counter", payload: { nextNumber: 800006 } });
+    const after = await restarted.inject({ method: "POST", url: "/api/receipts", payload: form() });
+    expect(after.statusCode).toBe(201);
+    expect(after.json().receipt.number).toBe(800006);
   });
 
   it("leaves committed receipts alone", async () => {
     await issue(form());
     const restarted = buildApp({ db: t.db, files: t.files, pdf: fake });
     const { integrity } = (await restarted.inject({ method: "GET", url: "/api/health" })).json();
-    expect(integrity).toMatchObject({ receiptsChecked: 1, quarantined: [], problems: [] });
+    expect(integrity).toMatchObject({ receiptsChecked: 1, quarantined: [], recovered: [], unrecorded: [], problems: [] });
   });
 
   it("makes safe file names", () => {
