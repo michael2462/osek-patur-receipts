@@ -30,6 +30,8 @@ const TRIGGER_MESSAGES: [RegExp, string][] = [
   [/work entry belongs to a different customer/, "רישום השעות שייך ללקוח אחר ולכן אי אפשר לחייב אותו בקבלה זו. הקבלה לא הופקה."],
   [/cannot bill hours on a cancelled receipt/, "אי אפשר לחייב שעות בקבלה שבוטלה."],
   [/billing links are immutable|billing links cannot be deleted/, "הקישור בין שעות לקבלה נשמר לצמיתות ואינו ניתן לשינוי."],
+  [/billing link does not match the work entry/, "פרטי השעות השתנו בזמן ההפקה ולכן לא חויבו. הקבלה לא הופקה; אפשר לנסות שוב."],
+  [/hours can only be billed on receipts issued by this app/, "אפשר לחייב שעות רק בקבלות שהופקו באפליקציה."],
   [/archive instead/, "ללקוח יש קבלות או שעות עבודה, ולכן אי אפשר למחוק אותו. אפשר להעביר אותו לארכיון."],
 ];
 

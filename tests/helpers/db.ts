@@ -103,9 +103,15 @@ export function addWorkEntry(db: DB, customerId: number, minutes = 8 * 60, rateA
   return Number(r.lastInsertRowid);
 }
 
+/** Links an entry with a faithful snapshot (migration 005 refuses any other). */
 export function linkWork(db: DB, receiptId: number, workId: number): void {
+  const w = db.prepare("SELECT work_date, minutes, hourly_rate_agorot FROM work_entries WHERE id = ?").get(workId) as
+    | { work_date: string; minutes: number; hourly_rate_agorot: number | null }
+    | undefined;
+  if (!w) throw new Error(`work entry ${workId} not found`);
+  const rate = w.hourly_rate_agorot ?? 0;
   db.prepare(
     `INSERT INTO receipt_work_entries (receipt_id, work_entry_id, work_date, minutes, hourly_rate_agorot, amount_agorot)
-     VALUES (?, ?, '2026-10-01', 480, 6000, 48000)`,
-  ).run(receiptId, workId);
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run(receiptId, workId, w.work_date, w.minutes, rate, Math.floor((w.minutes * rate + 30) / 60));
 }

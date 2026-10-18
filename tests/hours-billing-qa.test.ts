@@ -257,9 +257,9 @@ describe("hours draft (GET /api/receipts/hours-draft)", () => {
     expect(two.entries.map((l) => l.workEntryId)).toEqual([a, c]);
     expect(two).toMatchObject({ entryCount: 2, minutes: 16 * 60, amountAgorot: 96_000 });
 
-    // The order the client sends is kept (the form shows the lines as picked).
+    // The lines come back in work-date order whatever order the client sent (the form reads top-down).
     const reversed = body<HoursDraft>(await draft(clientA, [d, a]));
-    expect(reversed.entries.map((l) => l.workEntryId)).toEqual([d, a]);
+    expect(reversed.entries.map((l) => l.workEntryId)).toEqual([a, d]);
   });
 
   it("counts a duplicated id once and reports unknown ids as problems", async () => {

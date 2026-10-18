@@ -63,8 +63,11 @@ export function receiptRoutes(
   // The prefill for a receipt built from selected hours (Step 7): the lines that can be billed, the
   // ones that can't with their reason, totals and a suggested description. Nothing is stored.
   app.get<{ Querystring: { customerId?: string; ids?: string } }>("/api/receipts/hours-draft", async (req) => {
-    const customerId = Number(req.query.customerId);
-    if (!Number.isSafeInteger(customerId) || customerId <= 0) throw new DomainError("not_found", "הלקוח לא נמצא.", 404);
+    const raw = req.query.customerId ?? "";
+    const customerId = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(customerId) || customerId <= 0) {
+      throw new DomainError("validation", "הבקשה אינה תקינה.", 400, { customerId: "יש לבחור לקוח" });
+    }
     return hoursDraft(db, customerId, parseIdList(req.query.ids));
   });
 
