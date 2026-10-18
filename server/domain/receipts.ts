@@ -15,8 +15,8 @@
  * So a receipt file in archive/ always belongs to a committed receipt. A crash before commit leaves
  * only a pending file with no row; one right after commit leaves a pending file whose row exists. The
  * startup check (issue-recovery.ts) quarantines the first and finishes the move for the second. An
- * archive file with no row therefore means the database is behind the archive, and issuing refuses
- * any number that could repeat one of those files.
+ * archive file with no row therefore means the database is behind the archive (records are missing),
+ * and issuing is refused altogether until the data is restored or the gap is explicitly acknowledged.
  */
 import crypto from "node:crypto";
 import { z } from "zod";
@@ -40,12 +40,15 @@ import { getNextReceiptNumber, getSettings, readAsset } from "./settings.js";
 import { snapshotCustomer } from "./customers.js";
 import { DomainError } from "./errors.js";
 import { audit } from "./audit.js";
-import { assertArchiveNotAhead, finalizePending, pendingPath } from "./issue-recovery.js";
+import { finalizePending, IntegrityMonitor, pendingPath } from "./issue-recovery.js";
+import { serialized } from "./issue-lock.js";
 
 export interface ReceiptDeps {
   db: DB;
   files: FileStore;
   pdf: PdfRenderer;
+  /** The app's monitor (startup pass included). Without one, the live checks still run on every issue. */
+  integrity?: IntegrityMonitor;
 }
 
 /** Test-only fault injection, to prove the rollback paths. */
@@ -139,8 +142,10 @@ interface Prepared {
   warnings: string[];
 }
 
-function lastMainIssueDate(db: DB): string | null {
-  return db.prepare("SELECT MAX(issue_date) FROM receipts WHERE series = 'main'").pluck().get() as string | null;
+function lastMainIssue(db: DB): { issue_date: string; number: number } | undefined {
+  return db
+    .prepare("SELECT issue_date, number FROM receipts WHERE series = 'main' ORDER BY issue_date DESC, number DESC LIMIT 1")
+    .get() as { issue_date: string; number: number } | undefined;
 }
 
 function daysBetween(a: string, b: string): number {
@@ -169,11 +174,15 @@ function prepare(db: DB, input: ParsedInput, now: Date): Prepared {
   }
   if (Object.keys(fields).length) throw validationError(fields);
 
-  const last = lastMainIssueDate(db);
-  if (last && issueDate < last) {
+  // I14: receipt numbers and issue dates must stay in the same order. A computer clock set back in
+  // time would otherwise produce a receipt dated before the one issued just before it.
+  const last = lastMainIssue(db);
+  if (last && issueDate < last.issue_date) {
     throw new DomainError(
       "issue_date_order",
-      `תאריך ההפקה (${formatDate(issueDate)}) מוקדם מהקבלה האחרונה שהופקה (${formatDate(last)}). יש לבדוק את שעון המחשב.`,
+      `ההפקה חסומה בגלל תאריך לא תקין: לפי שעון המחשב היום הוא ${formatDate(issueDate)}, אבל קבלה ${last.number} כבר הופקה בתאריך ${formatDate(last.issue_date)}. ` +
+        `קבלות חייבות להישמר בסדר עולה של מספר ותאריך, ולכן קבלה חדשה לא יכולה לקבל תאריך מוקדם יותר. ` +
+        `לא הופקה קבלה ולא נצרך מספר. יש לתקן את התאריך והשעה במחשב ולנסות שוב.`,
       409,
     );
   }
@@ -318,16 +327,6 @@ export function archivePath(paymentDate: string, number: number, customerName: s
   return `archive/${paymentDate.slice(0, 4)}/${paymentDate.slice(5, 7)}/${number}_${fileSlug(customerName)}.pdf`;
 }
 
-const locks = new WeakMap<DB, Promise<unknown>>();
-
-/** Runs issues for one database strictly one after another (I10's process-level mutex). */
-function serialized<T>(db: DB, fn: () => Promise<T>): Promise<T> {
-  const previous = locks.get(db) ?? Promise.resolve();
-  const run = previous.then(fn, fn);
-  locks.set(db, run.catch(() => undefined));
-  return run;
-}
-
 interface ReceiptRow {
   id: number;
   series: string;
@@ -432,6 +431,7 @@ function assertSameRequest(row: ReceiptRow, input: ParsedInput): void {
 
 export async function issueReceipt(deps: ReceiptDeps, body: unknown, faults: IssueFaults = {}): Promise<IssueResult> {
   const { db, files, pdf } = deps;
+  const integrity = deps.integrity ?? IntegrityMonitor.withoutStartupPass(db, files);
   const input = parseReceiptInput(body);
   if (!input.issueToken) throw validationError({ issueToken: "חסר מזהה הפקה" });
   const token = input.issueToken;
@@ -446,7 +446,7 @@ export async function issueReceipt(deps: ReceiptDeps, body: unknown, faults: Iss
     const issuedAt = new Date();
     const p = prepare(db, input, issuedAt);
     const number = getNextReceiptNumber(db);
-    assertArchiveNotAhead(db, files, number);
+    integrity.assertIssuable();
 
     // Rendered before any write: if Chrome fails, nothing has changed and no number is used.
     const pdfFailed = () => new DomainError("pdf_failed", "יצירת קובץ ה-PDF נכשלה. הקבלה לא הופקה ולא נצרך מספר.", 500);
@@ -471,7 +471,7 @@ export async function issueReceipt(deps: ReceiptDeps, body: unknown, faults: Iss
           if (getNextReceiptNumber(db) !== number) {
             throw new DomainError("number_changed", "מספור הקבלות השתנה בזמן ההפקה. הקבלה לא הופקה; אפשר לנסות שוב.", 409);
           }
-          assertArchiveNotAhead(db, files, number); // e.g. a file that appeared while rendering
+          integrity.assertIssuable(); // e.g. a file that appeared in the archive while rendering
           if (files.exists(relPath)) throw new Error(`archive path already exists: ${relPath}`); // never overwritten (I9)
           const result = db
             .prepare(

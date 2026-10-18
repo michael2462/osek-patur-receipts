@@ -15,7 +15,11 @@ const TRIGGER_MESSAGES: [RegExp, string][] = [
   [/receipt counter can only move forward/, "אפשר רק להגדיל את מספר הקבלה הבא."],
   [/receipt counter must be above every existing number/, "המספר חייב להיות גדול מכל מספר קבלה קיים."],
   [/receipt number must equal the next number/, "מספור הקבלות השתנה בזמן ההפקה. הקבלה לא הופקה; אפשר לנסות שוב."],
-  [/issue date cannot be earlier than the last issued receipt/, "תאריך ההפקה מוקדם מהקבלה האחרונה שהופקה. יש לבדוק את שעון המחשב."],
+  [
+    /issue date cannot be earlier than the last issued receipt/,
+    "ההפקה חסומה בגלל תאריך לא תקין: לפי שעון המחשב היום מוקדם מתאריך הקבלה האחרונה שהופקה. לא הופקה קבלה ולא נצרך מספר. יש לתקן את התאריך והשעה במחשב ולנסות שוב.",
+  ],
+  [/integrity acknowledgements are append-only/, "אישורי פערים נשמרים לצמיתות ואינם ניתנים לשינוי."],
   [/issued receipts are immutable/, "קבלה שהופקה אינה ניתנת לעריכה."],
   [/issued receipts cannot be deleted/, "קבלה שהופקה אינה ניתנת למחיקה."],
   [/customer is archived/, "הלקוח בארכיון. יש להחזיר אותו מהארכיון כדי לרשום לו שעות."],

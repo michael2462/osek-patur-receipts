@@ -8,7 +8,9 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/components.css";
 import { SettingsProvider } from "./settings-context";
+import { IntegrityProvider } from "./integrity-context";
 import { Layout } from "./components/Layout";
+import { IntegrityPage } from "./pages/IntegrityPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { Placeholder } from "./pages/Placeholder";
 import { CustomersPage } from "./pages/CustomersPage";
@@ -30,6 +32,7 @@ const router = createBrowserRouter([
       { path: "/customers/:id", element: <CustomerPage /> },
       { path: "/hours", element: <HoursPage /> },
       { path: "/settings", element: <SettingsPage /> },
+      { path: "/integrity", element: <IntegrityPage /> },
       { path: "*", element: <Placeholder title="העמוד לא נמצא" step={0} /> },
     ],
   },
@@ -38,7 +41,9 @@ const router = createBrowserRouter([
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <SettingsProvider>
-      <RouterProvider router={router} />
+      <IntegrityProvider>
+        <RouterProvider router={router} />
+      </IntegrityProvider>
     </SettingsProvider>
   </StrictMode>,
 );

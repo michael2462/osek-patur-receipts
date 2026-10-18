@@ -1,4 +1,5 @@
 import type {
+  AcknowledgeInput,
   ApiError,
   ArchiveQuery,
   ReceiptArchive,
@@ -69,8 +70,17 @@ async function requestBlob(url: string, body: unknown): Promise<Blob> {
   return res.blob();
 }
 
+export interface Health {
+  ok: boolean;
+  demo: boolean;
+  nextReceiptNumber: number;
+  integrity: IntegrityReport;
+}
+
 export const api = {
-  health: () => request<{ ok: boolean; demo: boolean; nextReceiptNumber: number; integrity: IntegrityReport }>("GET", "/api/health"),
+  health: () => request<Health>("GET", "/api/health"),
+  integrity: () => request<IntegrityReport>("GET", "/api/integrity"),
+  acknowledgeIntegrity: (input: AcknowledgeInput) => request<IntegrityReport>("POST", "/api/integrity/acknowledge", input),
 
   getSettings: () => request<Settings>("GET", "/api/settings"),
   saveSettings: (input: SettingsInput) => request<Settings>("PUT", "/api/settings", input),

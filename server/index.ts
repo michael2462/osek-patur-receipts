@@ -32,7 +32,7 @@ if (config.demo) {
   if (seedDemoData(db, files)) console.log("Demo data created (fictional business and customers).");
 }
 
-const app = buildApp({ db, files, pdf: new ChromePdfRenderer(browser), demo: config.demo });
+const app = buildApp({ db, files, pdf: new ChromePdfRenderer(browser), demo: config.demo, backupsDir: config.backupsDir });
 
 // In production the server also serves the built UI; in development Vite does (with /api proxied here).
 const webDist = path.join(config.projectRoot, "web", "dist");

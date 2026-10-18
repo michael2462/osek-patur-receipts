@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { CustomerLabel, Settings, SettingsField, SettingsInput } from "../../../shared/api-types";
+import { Link } from "react-router-dom";
 import { api, ApiFailure, assetUrl } from "../api";
 import { useSettings } from "../settings-context";
+import { useIntegrity } from "../integrity-context";
 import { Field } from "../components/Field";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 
@@ -271,6 +273,7 @@ function AssetRow({ kind, title, sha, hint }: { kind: "logo" | "signature"; titl
 
 function CounterCard({ settings }: { settings: Settings }) {
   const { setSettings } = useSettings();
+  const { blocked } = useIntegrity();
   const current = settings.nextReceiptNumber;
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(String(current));
@@ -304,6 +307,16 @@ function CounterCard({ settings }: { settings: Settings }) {
         <h2>מספור קבלות</h2>
         <p>רציף ואוטומטי. כל מספר משמש פעם אחת בלבד, גם אם הקבלה בוטלה.</p>
       </div>
+      {blocked && (
+        <div className="card-body" style={{ paddingBottom: 0 }}>
+          <div className="notice notice-error" role="alert">
+            <div>
+              המספור נעול כל עוד הנתונים אינם עקביים: קפיצה במספור הייתה מסתירה רשומות חסרות של קבלות שהופקו.{" "}
+              <Link to="/integrity">לעמוד שלמות הנתונים</Link>
+            </div>
+          </div>
+        </div>
+      )}
       <div className="card-body" style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", gap: "var(--s-24)", flexWrap: "wrap" }}>
         <div>
           <div className="figure-label">מספר הקבלה הבא</div>
@@ -313,7 +326,7 @@ function CounterCard({ settings }: { settings: Settings }) {
         </div>
 
         {!editing ? (
-          <button type="button" className="btn" onClick={() => setEditing(true)}>
+          <button type="button" className="btn" onClick={() => setEditing(true)} disabled={blocked}>
             קפיצה למספר גבוה יותר…
           </button>
         ) : (

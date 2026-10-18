@@ -11,6 +11,7 @@ import {
 } from "../../../shared/payment-methods";
 import { api, ApiFailure } from "../api";
 import { useSettings } from "../settings-context";
+import { useIntegrity } from "../integrity-context";
 import { DateField } from "../components/DateField";
 import { NewCustomerDialog } from "../components/NewCustomerDialog";
 import "./NewReceiptPage.css";
@@ -30,6 +31,7 @@ const amountText = (agorot: number) => formatMoney(agorot).replace("₪ ", "");
 
 export function NewReceiptPage() {
   const { settings } = useSettings();
+  const integrity = useIntegrity();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const ids = { customer: useId(), amount: useId(), description: useId(), note: useId(), payment: useId() };
@@ -214,6 +216,9 @@ export function NewReceiptPage() {
         setErrors({});
         setFormError(e.message);
         navigate(`/receipts/${e.body.fields.receiptId}`);
+      } else if (e.body?.error === "data_inconsistent") {
+        integrity.reload(); // the banner and the blocked notice below take over
+        showError(err);
       } else {
         showError(err);
       }
@@ -221,6 +226,22 @@ export function NewReceiptPage() {
       issuing.current = false;
       setBusy(null);
     }
+  }
+
+  if (integrity.blocked) {
+    return (
+      <div className="page">
+        <header className="page-header">
+          <h1>קבלה חדשה</h1>
+        </header>
+        <div className="notice notice-error" role="alert">
+          <div>
+            <strong>אי אפשר להפיק קבלה כעת: הנתונים אינם עקביים.</strong> {integrity.integrity?.blockReasons.join(" ")} ההפקה
+            תתאפשר שוב אחרי שהנתונים ישוחזרו, או אחרי אישור מפורש של הפער. <Link to="/integrity">להנחיות השחזור</Link>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (settings && settings.missing.length > 0) {

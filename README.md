@@ -31,6 +31,8 @@ Everything lives in `data/`, which is never committed:
 | `tmp/issuing/` | A receipt's PDF while it is being issued; moved into `archive/` after the commit |
 | `quarantine/` | Files of issues interrupted before they committed, moved aside at startup (`NOT-ISSUED_…`). They were never issued; keep them for inspection or delete them |
 
-Set `DATA_DIR` to move it elsewhere. **Back up the whole `data/` folder**, and restore `app.db` and `archive/` together: the automatic backups in `backups/` hold the database only. If the database is ever older than the archive, the app shows a banner and refuses to issue any number that already has a file, so no number is used twice.
+Set `DATA_DIR` to move it elsewhere. **Back up the whole `data/` folder**, and restore `app.db` and `archive/` together: the automatic backups in `backups/` hold the database only.
+
+If a restore leaves the two apart (receipt files with no record, records with no file, or a backup newer than the live database), the app says exactly which receipts are affected, leaves every file where it is, and blocks issuing until the data is restored. It never skips numbers or accepts missing records on its own; a gap that truly cannot be restored must be acknowledged explicitly, with a reason, and that acknowledgement is recorded permanently. The procedure is in [RECOVERY.md](RECOVERY.md) and, in Hebrew, on the app's **שלמות הנתונים** page.
 
 Issued receipts can't be edited or deleted. The database itself enforces this (see `server/db/migrations/001_init.sql`).

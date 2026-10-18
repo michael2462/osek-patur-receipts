@@ -11,7 +11,7 @@ export function testApp(options: { pdf?: PdfRenderer } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "receipt-app-test-"));
   const db = freshDb();
   const files = new LocalFileStore(dataDir);
-  const app = buildApp({ db, files, pdf: options.pdf });
+  const app = buildApp({ db, files, pdf: options.pdf, backupsDir: path.join(dataDir, "backups") });
   const cleanup = async () => {
     await app.close();
     db.close();

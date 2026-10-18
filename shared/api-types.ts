@@ -245,21 +245,88 @@ export interface LastPayment {
   accountNumber: string | null;
 }
 
+/** Set when the owner explicitly acknowledged an inconsistency that could not be repaired (RECOVERY.md). */
+export interface Acknowledged {
+  at: string;
+  reason: string;
+}
+
+/**
+ * A receipt file in the archive that the database has no record of: the database is older than the
+ * archive (e.g. restored from an older backup). Never moved, changed or deleted.
+ */
+export interface UnrecordedFile {
+  path: string;
+  number: number;
+  sha256: string;
+  acknowledged: Acknowledged | null;
+}
+
+/** A committed receipt whose stored original is missing or no longer matches the hash recorded at issue. */
+export interface OriginalProblem {
+  receiptId: number;
+  number: number;
+  path: string;
+  problem: "missing" | "hash_mismatch";
+  acknowledged: Acknowledged | null;
+}
+
+/** A database file in backups/ that holds receipts the live database lacks: the live database is older. */
+export interface NewerBackup {
+  file: string;
+  receiptCount: number;
+  highestNumber: number | null;
+  nextNumber: number;
+}
+
+export interface IntegrityAcknowledgement {
+  batch: string;
+  at: string;
+  reason: string;
+  unrecordedFiles: number;
+  missingNumbers: number[];
+  originals: number;
+  counterFrom: number | null;
+  counterTo: number | null;
+}
+
+/**
+ * The state of the data directory, as the startup check found it and as it stands now. While
+ * `blocked` is true, issuing receipts and changing the counter are refused (409 data_inconsistent):
+ * the data must be restored, or the exact set of problems acknowledged (POST /api/integrity/acknowledge).
+ */
 export interface IntegrityReport {
+  /** When the startup pass (quarantine, recovery, hash check of every original) ran. */
   checkedAt: string;
   receiptsChecked: number;
   /** Files of issues that never committed (left in tmp/issuing/ by a crash), moved aside. */
   quarantined: string[];
   /** Committed receipts whose file was still waiting in tmp/issuing/ (a crash right after commit), now moved into the archive. */
   recovered: string[];
+  unrecorded: UnrecordedFile[];
   /**
-   * Receipt files in the archive that the database has no record of: the database is older than the
-   * archive (e.g. restored from an older backup). Never moved or deleted. While any of them carries a
-   * number at or above the next receipt number, issuing is refused, so a number is never used twice.
+   * Numbers from the next receipt number up to the highest unrecorded file that have neither a row nor
+   * a file: receipts whose record and original are both gone. Acknowledging moves the counter past them.
    */
-  unrecorded: { path: string; number: number }[];
-  /** Committed receipts whose stored original is missing or no longer matches its hash. */
-  problems: { receiptId: number; number: number; path: string; problem: "missing" | "hash_mismatch" }[];
+  missingNumbers: number[];
+  problems: OriginalProblem[];
+  newerBackups: NewerBackup[];
+  /** The live database's figures, for comparison with `newerBackups`. */
+  live: { receiptCount: number; highestNumber: number | null; nextNumber: number };
+  acknowledgements: IntegrityAcknowledgement[];
+  blocked: boolean;
+  /** One Hebrew sentence per cause of the block; [] when consistent. */
+  blockReasons: string[];
+}
+
+/** What the owner confirms: exactly the unacknowledged items the report shows, and why. */
+export interface AcknowledgeInput {
+  reason: string;
+  /** Paths of the unrecorded files being acknowledged. */
+  unrecorded: string[];
+  missingNumbers: number[];
+  /** Receipt ids of the originals being acknowledged as missing or changed. */
+  originals: number[];
 }
 
 // ---------------------------------------------------------------------------------------------

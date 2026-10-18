@@ -365,7 +365,7 @@ describe("failures leave no trace and use no number", () => {
     fake.duringRender = () => t.files.writeNew(rel, Buffer.from("someone else's file"));
     const res = await issue(form());
     expect(res.statusCode).toBe(409);
-    expect(res.json().error).toBe("archive_ahead_of_db");
+    expect(res.json().error).toBe("data_inconsistent");
     expect(receiptCount()).toBe(0);
     expect(counter()).toBe(800005);
     expect(t.files.read(rel).toString()).toBe("someone else's file");
@@ -424,7 +424,8 @@ describe("snapshots and the stored original (I11)", () => {
 
     const restarted = buildApp({ db: t.db, files: t.files, pdf: fake });
     const health = (await restarted.inject({ method: "GET", url: "/api/health" })).json();
-    expect(health.integrity.problems).toEqual([{ receiptId: receipt.id, number: 800005, path: rel, problem: "hash_mismatch" }]);
+    expect(health.integrity.problems).toEqual([{ receiptId: receipt.id, number: 800005, path: rel, problem: "hash_mismatch", acknowledged: null }]);
+    expect(health.integrity.blocked).toBe(true);
     fs.unlinkSync(abs); // not fs.rmSync: on Windows, Node 24's rmSync silently skips Hebrew file names
     const again = buildApp({ db: t.db, files: t.files, pdf: fake });
     expect((await again.inject({ method: "GET", url: "/api/health" })).json().integrity.problems[0].problem).toBe("missing");
@@ -537,31 +538,37 @@ describe("startup recovery", () => {
     expect(sha256(t.files.read(rel))).toBe(receipt.pdfSha256);
   });
 
-  it("never reuses a number when the database is older than the archive", async () => {
+  it("blocks issuing when the database is older than the archive, and never reuses a number", async () => {
     // What restoring an older app.db leaves: receipt files in the archive with no row.
     const rel = archivePath(daysAgo(2), 800005, 'לקוחה לדוגמה בע"מ');
     t.files.writeNew(rel, Buffer.from("%PDF-1.4 an issued receipt the restored database does not know"));
     t.files.writeNew("archive/2026/10/desktop.ini", Buffer.from("[.ShellClassInfo]")); // not a receipt: ignored
     const restarted = buildApp({ db: t.db, files: t.files, pdf: fake });
     const { integrity } = (await restarted.inject({ method: "GET", url: "/api/health" })).json();
-    expect(integrity).toMatchObject({ unrecorded: [{ path: rel, number: 800005 }], quarantined: [], problems: [] });
+    expect(integrity).toMatchObject({
+      unrecorded: [{ path: rel, number: 800005, acknowledged: null }],
+      quarantined: [],
+      problems: [],
+      blocked: true,
+    });
 
-    // Left exactly where it is, and both the check and the issue refuse 800005.
+    // Left exactly where it is, and both the check and the issue are refused. Nothing moves the counter on its own.
     const check = await restarted.inject({ method: "POST", url: "/api/receipts/check", payload: form() });
     expect(check.statusCode).toBe(409);
-    expect(check.json().error).toBe("archive_ahead_of_db");
-    expect(check.json().message).toContain("800006");
+    expect(check.json().error).toBe("data_inconsistent");
+    expect(check.json().message).toContain("800005");
     const res = await restarted.inject({ method: "POST", url: "/api/receipts", payload: form() });
     expect(res.statusCode).toBe(409);
-    expect(res.json().error).toBe("archive_ahead_of_db");
+    expect(res.json().error).toBe("data_inconsistent");
     expect(receiptCount()).toBe(0);
+    expect(counter()).toBe(800005);
     expect(t.files.read(rel).toString()).toContain("an issued receipt");
 
-    // Raising the next number past it is the way forward when no newer database exists.
-    await restarted.inject({ method: "PUT", url: "/api/settings/receipt-counter", payload: { nextNumber: 800006 } });
-    const after = await restarted.inject({ method: "POST", url: "/api/receipts", payload: form() });
-    expect(after.statusCode).toBe(201);
-    expect(after.json().receipt.number).toBe(800006);
+    // Jumping the counter over the gap is refused too: that would hide the missing record (RECOVERY.md).
+    const jump = await restarted.inject({ method: "PUT", url: "/api/settings/receipt-counter", payload: { nextNumber: 800006 } });
+    expect(jump.statusCode).toBe(409);
+    expect(jump.json().error).toBe("data_inconsistent");
+    expect(counter()).toBe(800005);
   });
 
   it("leaves committed receipts alone", async () => {

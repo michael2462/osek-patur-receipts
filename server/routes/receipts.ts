@@ -15,7 +15,7 @@ import {
 } from "../domain/receipts.js";
 import { DomainError } from "../domain/errors.js";
 import { getReceiptArchive, parseArchiveQuery } from "../domain/receipt-archive.js";
-import { assertArchiveNotAhead } from "../domain/issue-recovery.js";
+import type { IntegrityMonitor } from "../domain/issue-recovery.js";
 
 function parseId(raw: string): number {
   const id = Number(raw);
@@ -31,8 +31,11 @@ const pdfHeaders = (disposition: string) => ({
 
 type IdParams = { Params: { id: string } };
 
-export function receiptRoutes(app: FastifyInstance, deps: { db: DB; files: FileStore; pdf: PdfRenderer }): void {
-  const { db, files, pdf } = deps;
+export function receiptRoutes(
+  app: FastifyInstance,
+  deps: { db: DB; files: FileStore; pdf: PdfRenderer; integrity: IntegrityMonitor },
+): void {
+  const { db, files, pdf, integrity } = deps;
 
   // A draft rendered on the fly from Settings and sample data. Nothing is stored and no number is used.
   app.get("/api/receipts/template-preview.pdf", async (_req, reply) => {
@@ -57,10 +60,10 @@ export function receiptRoutes(app: FastifyInstance, deps: { db: DB; files: FileS
   });
 
   // Validation, warnings and the summary shown in the confirmation dialog.
-  // Also refuses up front when issuing would be refused because the archive is ahead of the database.
+  // Also refuses up front when issuing would be refused because the data directory is inconsistent.
   app.post("/api/receipts/check", async (req) => {
     const check = checkReceipt(db, req.body);
-    assertArchiveNotAhead(db, files, check.nextNumber);
+    integrity.assertIssuable();
     return check;
   });
 

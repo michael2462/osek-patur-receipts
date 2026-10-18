@@ -8,7 +8,8 @@ import { settingsRoutes } from "./routes/settings.js";
 import { customerRoutes } from "./routes/customers.js";
 import { workEntryRoutes } from "./routes/work-entries.js";
 import { receiptRoutes } from "./routes/receipts.js";
-import { recoverAndVerifyArchive } from "./domain/issue-recovery.js";
+import { integrityRoutes } from "./routes/integrity.js";
+import { IntegrityMonitor } from "./domain/issue-recovery.js";
 import { loadConfig } from "./config.js";
 import { ChromePdfRenderer, findBrowserExecutable, type PdfRenderer } from "./pdf/renderer.js";
 
@@ -19,6 +20,8 @@ export interface AppDeps {
   pdf?: PdfRenderer;
   /** Demo mode: reported to the UI, which marks every page DEMO. */
   demo?: boolean;
+  /** Where the automatic database backups live; scanned for a backup newer than the live database. */
+  backupsDir?: string;
 }
 
 const LOCAL_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -44,6 +47,7 @@ export function buildApp({
   files,
   pdf = new ChromePdfRenderer(findBrowserExecutable(loadConfig().chromePath)),
   demo = false,
+  backupsDir,
 }: AppDeps): FastifyInstance {
   const app = Fastify({ logger: false });
   app.addHook("onClose", () => pdf.close());
@@ -71,14 +75,26 @@ export function buildApp({
     }
   });
 
-  // Before serving anything: settle files left by an interrupted issue, verify every stored original.
-  const integrity = recoverAndVerifyArchive(db, files);
-  for (const q of integrity.quarantined) console.warn(`File of an interrupted issue moved aside (never issued): ${q}`);
-  for (const r of integrity.recovered) console.warn(`Issued receipt's file moved into the archive after an interruption: ${r}`);
-  for (const u of integrity.unrecorded) {
-    console.error(`INTEGRITY: archive file with no database record (database older than archive?): ${u.path}`);
+  // Before serving anything: settle files left by an interrupted issue, verify every stored original,
+  // and find out whether the data directory is consistent (RECOVERY.md). While it isn't, issuing is blocked.
+  const integrity = IntegrityMonitor.start(db, files, backupsDir);
+  const report = integrity.current();
+  for (const q of report.quarantined) console.warn(`File of an interrupted issue moved aside (never issued): ${q}`);
+  for (const r of report.recovered) console.warn(`Issued receipt's file moved into the archive after an interruption: ${r}`);
+  for (const u of report.unrecorded) {
+    console.error(`INTEGRITY: archive file with no database record${u.acknowledged ? " (acknowledged)" : ""}: ${u.path}`);
   }
-  for (const p of integrity.problems) console.error(`INTEGRITY: receipt ${p.number} original is ${p.problem}: ${p.path}`);
+  for (const n of report.missingNumbers) console.error(`INTEGRITY: receipt ${n} has neither a database record nor a file`);
+  for (const p of report.problems) {
+    console.error(`INTEGRITY: receipt ${p.number} original is ${p.problem}${p.acknowledged ? " (acknowledged)" : ""}: ${p.path}`);
+  }
+  for (const b of report.newerBackups) {
+    console.error(`INTEGRITY: backup ${b.file} holds ${b.receiptCount} receipts (up to ${b.highestNumber}); the live database is older`);
+  }
+  if (report.blocked) {
+    console.error("INTEGRITY: issuing receipts is BLOCKED until the data is restored or the gap is acknowledged. See RECOVERY.md.");
+    for (const reason of report.blockReasons) console.error(`  - ${reason}`);
+  }
 
   app.setErrorHandler((err, _req, reply) => {
     const domain = err instanceof DomainError ? err : translateDbError(err);
@@ -98,13 +114,14 @@ export function buildApp({
     demo,
     schemaVersion: currentVersion(db),
     nextReceiptNumber: getNextReceiptNumber(db),
-    integrity,
+    integrity: integrity.current(),
   }));
 
-  settingsRoutes(app, { db, files });
+  settingsRoutes(app, { db, files, integrity });
   customerRoutes(app, { db });
   workEntryRoutes(app, { db });
-  receiptRoutes(app, { db, files, pdf });
+  receiptRoutes(app, { db, files, pdf, integrity });
+  integrityRoutes(app, { db, integrity });
 
   return app;
 }

@@ -1,0 +1,142 @@
+/* Data integrity page: the state of the data directory and the recovery procedure. */
+
+.ig-status {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-12);
+  padding: var(--s-16);
+  border-radius: var(--r-10);
+  border: var(--hairline);
+  font-size: var(--fs-14);
+}
+
+.ig-status.blocked {
+  border-color: #fecdca;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ig-status.ok {
+  border-color: #abefc6;
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.ig-status.acknowledged {
+  border-color: #fedf89;
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.ig-status h2 {
+  margin: 0 0 var(--s-4);
+  font-size: var(--fs-16);
+}
+
+.ig-status p {
+  margin: 0;
+}
+
+.ig-reasons {
+  margin: var(--s-8) 0 0;
+  padding-inline-start: var(--s-24);
+}
+
+.ig-reasons li + li {
+  margin-top: var(--s-4);
+}
+
+.ig-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-14);
+}
+
+.ig-table th,
+.ig-table td {
+  padding: var(--s-8) var(--s-12);
+  text-align: start;
+  border-bottom: 1px solid var(--divider);
+  vertical-align: top;
+}
+
+.ig-table thead th {
+  color: var(--text-muted);
+  font-weight: var(--fw-medium);
+  font-size: var(--fs-13);
+}
+
+.ig-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.ig-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-13);
+  direction: ltr;
+  unicode-bidi: isolate;
+  word-break: break-all;
+}
+
+.ig-tag {
+  display: inline-block;
+  padding: 1px var(--s-8);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-13);
+}
+
+.ig-tag.pending {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ig-tag.acked {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.ig-steps {
+  margin: 0;
+  padding-inline-start: var(--s-24);
+  font-size: var(--fs-14);
+  line-height: 1.6;
+}
+
+.ig-steps li + li {
+  margin-top: var(--s-8);
+}
+
+.ig-steps code,
+.ig-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+  direction: ltr;
+  unicode-bidi: isolate;
+  padding: 0 var(--s-4);
+  border-radius: 4px;
+  background: var(--surface-muted);
+}
+
+.ig-figures {
+  display: flex;
+  gap: var(--s-32);
+  flex-wrap: wrap;
+}
+
+.ig-check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-8);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+
+.ig-check input {
+  margin-top: 4px;
+  flex: none;
+}
+
+.ig-ack-form {
+  display: grid;
+  gap: var(--s-16);
+}
