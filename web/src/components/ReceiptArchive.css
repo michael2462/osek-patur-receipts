@@ -1,0 +1,576 @@
+/* Receipts archive (Step 6): the receipt table, period navigation and filters.
+   Component-scoped; reuses the global tokens and classes (.card, .badge, .btn, .stats, .segmented). */
+
+/* ---------- Receipt table ---------- */
+
+.archive-table-wrap {
+  container: archive-table / inline-size;
+  border: var(--hairline);
+  border-radius: var(--r-14);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.card .archive-table-wrap {
+  border: none;
+  border-radius: 0;
+}
+
+.archive-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-14);
+}
+
+.archive-table th,
+.archive-table td {
+  padding: var(--s-12) var(--s-12);
+  text-align: start;
+  vertical-align: middle;
+}
+
+.archive-table th:first-child,
+.archive-table td:first-child {
+  padding-inline-start: var(--s-24);
+}
+
+.archive-table th:last-child,
+.archive-table td:last-child {
+  padding-inline-end: var(--s-24);
+}
+
+.archive-table thead th {
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--divider);
+  white-space: nowrap;
+  background: var(--surface);
+}
+
+.archive-table .c-amount {
+  text-align: end;
+}
+
+.archive-table .c-pdf {
+  text-align: end;
+  width: 1%;
+}
+
+.archive-row {
+  cursor: pointer;
+  transition: background var(--t-fast);
+}
+
+.archive-row:hover {
+  background: var(--surface);
+}
+
+.archive-row td {
+  border-top: 1px solid var(--divider);
+}
+
+.archive-group th {
+  padding-block: var(--s-16) var(--s-8);
+  border-top: 1px solid var(--divider);
+  text-align: start;
+  font-weight: var(--fw-regular);
+}
+
+tbody:first-of-type .archive-group th {
+  border-top: none;
+}
+
+/* Isolated so the year in the title and the count after it don't merge into one number ("20262"). */
+.archive-group-title,
+.archive-group-figures {
+  unicode-bidi: isolate;
+}
+
+.archive-group-title {
+  font-size: var(--fs-14);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  margin-inline-end: var(--s-12);
+}
+
+.archive-group-figures {
+  font-size: var(--fs-13);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.archive-number {
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.archive-number:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.archive-source {
+  display: block;
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+}
+
+.c-cust {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.c-pay,
+.c-issue {
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.archive-amount {
+  font-weight: var(--fw-medium);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.is-excluded .archive-amount {
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--border-strong);
+  font-weight: var(--fw-regular);
+}
+
+.archive-not-counted {
+  display: block;
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+}
+
+.archive-pdf {
+  display: inline-flex;
+  gap: var(--s-4);
+}
+
+.btn-sm {
+  min-height: 32px;
+  padding: 0 var(--s-8);
+  font-size: var(--fs-13);
+  gap: var(--s-4);
+}
+
+.btn-square {
+  width: 32px;
+  padding: 0;
+}
+
+.badge-cancelled {
+  border-color: #fecdca;
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.badge-duplicate {
+  border-color: #fedf89;
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.m-only,
+.m-label {
+  display: none;
+}
+
+/* Narrow: each receipt is a stacked row.
+     number      amount
+     customer    status
+     dates       PDF            */
+@container archive-table (max-width: 720px) {
+  .archive-table thead {
+    display: none;
+  }
+
+  .archive-table,
+  .archive-table tbody {
+    display: block;
+  }
+
+  .archive-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "num amount"
+      "cust status"
+      "pay pdf";
+    gap: 2px var(--s-12);
+    align-items: center;
+    padding: var(--s-12) var(--s-16);
+    border-top: 1px solid var(--divider);
+  }
+
+  .no-customer .archive-row {
+    grid-template-areas:
+      "num amount"
+      "pay status"
+      "pay pdf";
+  }
+
+  .archive-table .archive-row td {
+    padding: 0;
+    border: none;
+  }
+
+  .archive-row .c-num {
+    grid-area: num;
+    display: flex;
+    align-items: baseline;
+    gap: var(--s-8);
+  }
+
+  .archive-row .c-cust {
+    grid-area: cust;
+    font-weight: var(--fw-medium);
+  }
+
+  .archive-row .c-pay {
+    grid-area: pay;
+    font-size: var(--fs-13);
+    color: var(--text-muted);
+    white-space: normal;
+  }
+
+  .archive-row .c-issue {
+    display: none;
+  }
+
+  .archive-row .c-amount {
+    grid-area: amount;
+  }
+
+  .archive-row .c-status {
+    grid-area: status;
+    justify-self: end;
+  }
+
+  .archive-row .c-pdf {
+    grid-area: pdf;
+    justify-self: end;
+    width: auto;
+    padding-top: var(--s-4);
+  }
+
+  .archive-source {
+    display: inline;
+  }
+
+  .m-only,
+  .m-label {
+    display: inline;
+  }
+
+  .archive-not-counted {
+    display: none;
+  }
+
+  .archive-group {
+    display: block;
+  }
+
+  .archive-group th {
+    display: block;
+    padding: var(--s-16) var(--s-16) var(--s-8);
+  }
+
+  tbody:first-of-type .archive-group th {
+    padding-top: var(--s-12);
+  }
+}
+
+/* ---------- Period navigation ---------- */
+
+.archive {
+  container: archive / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+}
+
+.archive-period {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s-12);
+}
+
+.archive-years {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.archive-years button {
+  font-variant-numeric: tabular-nums;
+}
+
+.month-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--s-8);
+}
+
+.month-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  padding: var(--s-8) var(--s-12);
+  border: var(--hairline);
+  border-radius: var(--r-10);
+  background: var(--bg);
+  text-align: start;
+  cursor: pointer;
+  transition: background var(--t-fast), border-color var(--t-fast);
+}
+
+.month-cell:hover {
+  border-color: var(--border-strong);
+}
+
+.month-cell[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.month-name {
+  font-size: var(--fs-13);
+  font-weight: var(--fw-medium);
+  color: var(--text-2);
+}
+
+.month-income {
+  font-size: var(--fs-14);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.month-count {
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+}
+
+.month-cell.is-empty {
+  background: var(--surface);
+  border-style: dashed;
+}
+
+.month-cell.is-empty .month-income {
+  color: var(--text-muted);
+  font-weight: var(--fw-regular);
+}
+
+.month-cell.is-future {
+  opacity: 0.55;
+}
+
+.stat-note {
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.archive-stats .figure {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Filters ---------- */
+
+.archive-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8) var(--s-12);
+}
+
+.archive-filters .toolbar-search {
+  flex: 1 1 260px;
+  max-width: none;
+}
+
+.archive-filters select.input {
+  flex: 0 1 200px;
+  min-width: 0;
+}
+
+.archive-range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 220px)) auto;
+  align-items: end;
+  gap: var(--s-12) var(--s-16);
+  padding: var(--s-16) var(--s-24);
+}
+
+.archive-results {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s-8) var(--s-16);
+  font-size: var(--fs-14);
+  color: var(--text-muted);
+}
+
+.archive-results strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+@container archive (max-width: 720px) {
+  .month-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .archive-range {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding: var(--s-16);
+  }
+  .archive-range .archive-range-actions {
+    grid-column: 1 / -1;
+  }
+  .archive-filters select.input {
+    flex: 1 1 140px;
+  }
+}
+
+@container archive (max-width: 480px) {
+  .month-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .month-cell {
+    padding: var(--s-8);
+  }
+  .month-income {
+    font-size: var(--fs-13);
+  }
+  .archive-range {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .archive-filters .segmented {
+    width: 100%;
+  }
+  .archive-filters .segmented button {
+    flex: 1;
+    padding-inline: var(--s-8);
+  }
+}
+
+/* ---------- Customers list: receipt totals ---------- */
+
+.customer-income {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: var(--fs-13);
+  text-align: end;
+}
+
+.customer-income-amount {
+  font-size: var(--fs-14);
+  font-weight: var(--fw-medium);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+/* ---------- Customer receipts card ---------- */
+
+.customer-receipt-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-16);
+  margin-top: var(--s-4);
+  font-size: var(--fs-13);
+  color: var(--text-muted);
+}
+
+.customer-receipt-figures strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.customer-years {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-16);
+  padding: var(--s-12) var(--s-24);
+  border-bottom: 1px solid var(--divider);
+  font-size: var(--fs-13);
+  color: var(--text-muted);
+}
+
+.customer-years a {
+  text-decoration: none;
+}
+
+/* ---------- Receipt page: the stored original ---------- */
+
+.original-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s-12) var(--s-24);
+}
+
+.original-file-name {
+  display: flex;
+  align-items: center;
+  gap: var(--s-12);
+  min-width: 0;
+}
+
+.original-file-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 48px;
+  flex-shrink: 0;
+  border: var(--hairline);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--danger);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-bold);
+}
+
+.original-file-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-13);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.original-file-text strong {
+  font-size: var(--fs-14);
+  color: var(--text);
+  font-weight: var(--fw-medium);
+}

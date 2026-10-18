@@ -1,5 +1,7 @@
 import type {
   ApiError,
+  ArchiveQuery,
+  ReceiptArchive,
   BillingStatusFilter,
   Customer,
   CustomerInput,
@@ -108,6 +110,9 @@ export const api = {
     ),
 
   listReceipts: () => request<ReceiptSummary[]>("GET", "/api/receipts"),
+  /** Values may also be the raw text of the page URL; the server validates them (400 with a message). */
+  receiptArchive: (query: ArchiveQuery | Partial<Record<keyof ArchiveQuery, string | null>>) =>
+    request<ReceiptArchive>("GET", `/api/receipts/archive?${archiveSearch(query)}`),
   getReceipt: (id: number) => request<Receipt>("GET", `/api/receipts/${id}`),
   checkReceipt: (input: ReceiptInput) => request<ReceiptCheck>("POST", "/api/receipts/check", input),
   previewReceipt: (input: ReceiptInput) => requestBlob("/api/receipts/preview", input),
@@ -116,6 +121,15 @@ export const api = {
     request<LastPayment | null>("GET", `/api/receipts/last-payment?customerId=${customerId}`),
 };
 
-export const receiptPdfUrl = (id: number, download = false) => `/api/receipts/${id}/pdf${download ? "?download=1" : ""}`;
+/** The archive query as a query string; unset values are left out so the server applies its defaults. */
+export function archiveSearch(query: ArchiveQuery | Partial<Record<keyof ArchiveQuery, string | null>>): URLSearchParams {
+  const q = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== null && value !== undefined && value !== "") q.set(key, String(value));
+  }
+  return q;
+}
+
+export const receiptPdfUrl =(id: number, download = false) => `/api/receipts/${id}/pdf${download ? "?download=1" : ""}`;
 
 export const assetUrl = (sha: string) => `/api/assets/${sha}`;

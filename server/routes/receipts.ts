@@ -14,6 +14,7 @@ import {
   readReceiptPdf,
 } from "../domain/receipts.js";
 import { DomainError } from "../domain/errors.js";
+import { getReceiptArchive, parseArchiveQuery } from "../domain/receipt-archive.js";
 
 function parseId(raw: string): number {
   const id = Number(raw);
@@ -42,6 +43,12 @@ export function receiptRoutes(app: FastifyInstance, deps: { db: DB; files: FileS
   });
 
   app.get("/api/receipts", async () => listReceipts(db));
+
+  // The archive: year → month by payment date (D2), search and filters, with totals (receipt-archive.ts).
+  // Query: year (YYYY | all), month (1–12), q, from, to (YYYY-MM-DD), customerId, status, method.
+  app.get<{ Querystring: Record<string, unknown> }>("/api/receipts/archive", async (req) =>
+    getReceiptArchive(db, parseArchiveQuery(req.query ?? {})),
+  );
 
   app.get<{ Querystring: { customerId?: string } }>("/api/receipts/last-payment", async (req) => {
     const id = Number(req.query.customerId);

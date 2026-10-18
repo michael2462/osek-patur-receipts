@@ -6,6 +6,8 @@ import { api, ApiFailure } from "../api";
 import { CustomerForm } from "../components/CustomerForm";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CustomerHours } from "../components/CustomerHours";
+import { CustomerReceipts } from "../components/CustomerReceipts";
+import { countedReceiptsLabel } from "../components/ArchiveTable";
 
 export function CustomerPage() {
   const { id } = useParams();
@@ -60,6 +62,18 @@ export function CustomerPage() {
             <bdi>{customer.name}</bdi>
             {archived && <span className="badge">בארכיון</span>}
           </h1>
+          <p>
+            {customer.receiptCount === 0 ? (
+              "עדיין אין קבלות"
+            ) : (
+              <>
+                הכנסות <bdi dir="ltr">{formatMoney(customer.incomeAgorot)}</bdi>
+                {" · "}
+                {countedReceiptsLabel(customer.countedReceiptCount)}
+                {customer.cancelledReceiptCount > 0 && ` · ${customer.cancelledReceiptCount} מבוטלות`}
+              </>
+            )}
+          </p>
         </div>
         {!editing && (
           <div className="actions">
@@ -133,14 +147,7 @@ export function CustomerPage() {
         </section>
       )}
 
-      <section className="card">
-        <div className="card-header">
-          <h2>קבלות</h2>
-        </div>
-        <div className="card-body">
-          <div className="empty-state">היסטוריית הקבלות של הלקוח תוצג כאן אחרי בניית ארכיון הקבלות (שלב 6).</div>
-        </div>
-      </section>
+      <CustomerReceipts customer={customer} />
 
       <CustomerHours
         customer={customer}

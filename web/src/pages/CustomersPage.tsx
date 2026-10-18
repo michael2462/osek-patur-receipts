@@ -6,6 +6,7 @@ import { formatMoney } from "../../../shared/format";
 import { api, ApiFailure } from "../api";
 import { PlusIcon } from "../components/icons";
 import { NewCustomerDialog } from "../components/NewCustomerDialog";
+import { receiptCountLabel } from "../components/ArchiveTable";
 
 const FILTERS: { value: CustomerStatusFilter; label: string }[] = [
   { value: "active", label: "פעילים" },
@@ -105,21 +106,32 @@ export function CustomersPage() {
                     <bdi>{c.name}</bdi>
                     {c.archivedAt && <span className="badge">בארכיון</span>}
                   </div>
-                  {(c.phone || c.email) && (
-                    <div className="list-meta">
-                      {c.phone && <bdi className="ltr-inline">{c.phone}</bdi>}
-                      {c.email && <bdi className="ltr-inline">{c.email}</bdi>}
-                    </div>
-                  )}
+                  <div className="list-meta">
+                    {c.phone && <bdi className="ltr-inline">{c.phone}</bdi>}
+                    {c.email && <bdi className="ltr-inline">{c.email}</bdi>}
+                    {c.hourlyRateAgorot !== null ? (
+                      <span className="num">
+                        <bdi dir="ltr">{formatMoney(c.hourlyRateAgorot)}</bdi> לשעה
+                      </span>
+                    ) : (
+                      <span>ללא תעריף</span>
+                    )}
+                  </div>
                 </div>
-                <div className="list-end num">
-                  {c.hourlyRateAgorot !== null ? (
+                {/* Receipt totals by the archive rule: only receipts that count in income are summed. */}
+                <div className="list-end num customer-income">
+                  {c.receiptCount > 0 ? (
                     <>
-                      <bdi>{formatMoney(c.hourlyRateAgorot)}</bdi>
-                      <span className="muted"> לשעה</span>
+                      <bdi dir="ltr" className="customer-income-amount">
+                        {formatMoney(c.incomeAgorot)}
+                      </bdi>
+                      <span className="muted">
+                        {c.countedReceiptCount > 0 ? receiptCountLabel(c.countedReceiptCount) : "אף קבלה לא נספרה"}
+                        {c.cancelledReceiptCount > 0 && ` · ${c.cancelledReceiptCount} מבוטלות`}
+                      </span>
                     </>
                   ) : (
-                    <span className="muted">ללא תעריף</span>
+                    <span className="muted">אין קבלות</span>
                   )}
                 </div>
               </Link>
