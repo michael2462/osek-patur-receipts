@@ -9,6 +9,7 @@ import { customerRoutes } from "./routes/customers.js";
 import { workEntryRoutes } from "./routes/work-entries.js";
 import { receiptRoutes } from "./routes/receipts.js";
 import { integrityRoutes } from "./routes/integrity.js";
+import { dashboardRoutes } from "./routes/dashboard.js";
 import { IntegrityMonitor } from "./domain/issue-recovery.js";
 import { loadConfig } from "./config.js";
 import { ChromePdfRenderer, findBrowserExecutable, type PdfRenderer } from "./pdf/renderer.js";
@@ -122,6 +123,7 @@ export function buildApp({
   workEntryRoutes(app, { db });
   receiptRoutes(app, { db, files, pdf, integrity });
   integrityRoutes(app, { db, integrity });
+  dashboardRoutes(app, { db });
 
   return app;
 }

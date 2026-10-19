@@ -19,12 +19,13 @@ import { HoursPage } from "./pages/HoursPage";
 import { NewReceiptPage } from "./pages/NewReceiptPage";
 import { ReceiptPage } from "./pages/ReceiptPage";
 import { ReceiptsPage } from "./pages/ReceiptsPage";
+import { DashboardPage } from "./pages/DashboardPage";
 
 const router = createBrowserRouter([
   {
     element: <Layout />,
     children: [
-      { path: "/", element: <Placeholder title="לוח בקרה" step={9} /> },
+      { path: "/", element: <DashboardPage /> },
       { path: "/receipts", element: <ReceiptsPage /> },
       { path: "/receipts/new", element: <NewReceiptPage /> },
       { path: "/receipts/:id", element: <ReceiptPage /> },

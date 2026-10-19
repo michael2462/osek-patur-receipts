@@ -32,8 +32,8 @@ import { DomainError } from "./errors.js";
 
 const STATUSES: ReceiptStatus[] = ["issued", "cancelled"];
 const MAX_QUERY_LENGTH = 100;
-const MIN_YEAR = 1970;
-const MAX_YEAR = 2100;
+export const MIN_YEAR = 1970;
+export const MAX_YEAR = 2100;
 
 // ---------------------------------------------------------------------------------------------
 // Query parsing: anything malformed is a 400 with a message per parameter, never a 500
@@ -207,6 +207,24 @@ function toArchiveReceipt(r: ArchiveRow): ArchiveReceipt {
     duplicateOfId: r.duplicate_of_id,
     cancelledAt: r.cancelled_at,
   };
+}
+
+/**
+ * The most recently issued receipts (by issue date, then number), whatever their status: the
+ * dashboard's "recent" list. Same row shape as the archive, so the status reads the same way.
+ */
+export function listRecentReceipts(db: DB, limit: number): ArchiveReceipt[] {
+  const rows = db
+    .prepare(
+      `SELECT v.id, v.number, v.source_system, v.issue_date, v.payment_date, v.customer_id, v.customer_name,
+              cu.name AS current_customer_name, v.amount_agorot, v.payment_method, v.status, v.counts_in_income,
+              v.duplicate_status, v.duplicate_of_id, v.cancelled_at
+       FROM receipts_view v JOIN customers cu ON cu.id = v.customer_id
+       ORDER BY v.issue_date DESC, v.number DESC, v.id DESC
+       LIMIT ?`,
+    )
+    .all(limit) as ArchiveRow[];
+  return rows.map(toArchiveReceipt);
 }
 
 // ---------------------------------------------------------------------------------------------

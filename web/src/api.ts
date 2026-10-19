@@ -10,6 +10,7 @@ import type {
   CustomerInput,
   CustomerMatch,
   CustomerStatusFilter,
+  Dashboard,
   HoursDraft,
   IntegrityReport,
   IssueResult,
@@ -126,6 +127,8 @@ export const api = {
   /** Values may also be the raw text of the page URL; the server validates them (400 with a message). */
   receiptArchive: (query: ArchiveQuery | Partial<Record<keyof ArchiveQuery, string | null>>) =>
     request<ReceiptArchive>("GET", `/api/receipts/archive?${archiveSearch(query)}`),
+  dashboard: (year?: string | null) =>
+    request<Dashboard>("GET", `/api/dashboard${year ? `?year=${encodeURIComponent(year)}` : ""}`),
   getReceipt: (id: number) => request<Receipt>("GET", `/api/receipts/${id}`),
   /** Cancels an issued receipt (Step 8): an append-only record and a separate document; the original is untouched. */
   cancelReceipt: (id: number, input: CancelInput) => request<CancelResult>("POST", `/api/receipts/${id}/cancel`, input),

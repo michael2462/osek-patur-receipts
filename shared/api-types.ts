@@ -493,3 +493,65 @@ export interface ReceiptArchive {
   /** Totals of `receipts`. */
   totals: ArchiveTotals;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Dashboard (Step 9)
+// ---------------------------------------------------------------------------------------------
+
+/** A customer's hours that are not on an issued receipt (any month), and where a receipt can start. */
+export interface DashboardCustomerHours extends CustomerHoursTotals {
+  /** Minutes of those entries that have a rate, so a receipt can be created from them. */
+  billableMinutes: number;
+  /** Months ('YYYY-MM') that have such entries, newest first. */
+  months: string[];
+  /**
+   * The newest month with entries a receipt can be made from: where the hours page opens its
+   * selection. Null when there are none, or the customer is archived (no receipts for archived customers).
+   */
+  billableMonth: string | null;
+}
+
+/**
+ * GET /api/dashboard?year=. Read-only. Every money figure is the archive's own calculation
+ * (receipt-archive.ts): grouped by PAYMENT date (D2), counting only receipts with counts_in_income = 1
+ * (not cancelled, not the second record of a duplicate pair, D4). Hours figures are the work-entries
+ * calculations: a calculated value of recorded time, which is neither income nor a debt.
+ */
+export interface Dashboard {
+  /** Today in Israel ('YYYY-MM-DD') and the current month ('YYYY-MM'): "this month/year" refer to them. */
+  today: string;
+  month: string;
+  income: {
+    /** Receipts paid in the current month. */
+    month: ArchiveTotals;
+    /** Receipts paid in the current year. */
+    year: ArchiveTotals;
+    /** Receipts whose ISSUE date is in the current month, whatever their status: a count, not income. */
+    issuedThisMonth: { count: number; cancelledCount: number };
+  };
+  chart: {
+    /** The selected year (default: the current one) and every year that has receipts, newest first. */
+    year: number;
+    years: number[];
+    /** The selected year's 12 months by payment date, empty ones included. */
+    months: ArchiveMonth[];
+    total: ArchiveTotals;
+  };
+  hours: {
+    /** Every entry worked in the current month, billed or not. */
+    month: HoursTotals;
+    /** Entries not on an issued receipt, from any month. */
+    unbilled: HoursTotals;
+    unbilledByCustomer: DashboardCustomerHours[];
+  };
+  /** The five most recently issued receipts (by issue date), any status. */
+  recent: ArchiveReceipt[];
+  /** What the archive holds, so the page doesn't imply more than it has. */
+  coverage: {
+    receiptCount: number;
+    /** Receipts imported from earlier systems (source_system other than 'app'). */
+    importedCount: number;
+    /** The earliest payment date in the archive; null when there are no receipts. */
+    firstPaymentDate: string | null;
+  };
+}
