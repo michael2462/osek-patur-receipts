@@ -4,8 +4,9 @@
  *
  * Contract under test:
  *   GET  /api/receipts/hours-draft?customerId=&ids=1,2,3  → HoursDraft (entries, totals, problems)
- *   POST /api/receipts/check  { ..., workEntryIds }         → ReceiptCheck + hours (+ mismatch warning)
- *   POST /api/receipts        { ..., workEntryIds, acceptHoursDifference? }
+ *   POST /api/receipts/check  { ..., workEntryIds }         → ReceiptCheck + hours; 400 hours_amount_mismatch unless
+ *                                                            amountAgorot equals the hours value exactly
+ *   POST /api/receipts        { ..., workEntryIds }
  *        201 and the links are written inside the issue transaction (snapshot rows);
  *        409 hours_already_billed | hours_other_customer | token_conflict; 400 hours_unrated | hours_amount_mismatch
  *   GET  /api/receipts/:id                                  → receipt.workEntries: ReceiptHoursLine[]
@@ -54,7 +55,6 @@ interface ReceiptHours {
   entryCount: number;
   minutes: number;
   amountAgorot: number;
-  differenceAgorot: number;
   month: string | null;
   suggestedDescription: string;
 }
@@ -370,7 +370,7 @@ describe("check (POST /api/receipts/check) with hours", () => {
     expect(res.statusCode).toBe(200);
     const c = body<HoursCheck>(res);
     expect(c.hours).not.toBeNull();
-    expect(c.hours).toMatchObject({ entryCount: 4, minutes: 32 * 60, amountAgorot: 192_000, differenceAgorot: 0, month: SEPT });
+    expect(c.hours).toMatchObject({ entryCount: 4, minutes: 32 * 60, amountAgorot: 192_000, month: SEPT });
     expect(c.hours!.suggestedDescription).toMatch(/32 שעות/);
     await expectLinesFor(c.hours!.entries, ids);
     expect(c.amountAgorot).toBe(192_000);
@@ -383,18 +383,25 @@ describe("check (POST /api/receipts/check) with hours", () => {
     expect(body<HoursCheck>(res).hours).toBeNull();
   });
 
-  it("warns when the amount is higher than the hours value (difference = entered − hours)", async () => {
+  it("refuses an amount higher than the hours value, naming both figures", async () => {
     const ids = await septemberBlock();
-    const c = body<HoursCheck>(await check(form({ amountAgorot: 200_000, workEntryIds: ids })));
-    expect(c.hours!.differenceAgorot).toBe(8_000);
-    expect(c.warnings.some((w) => w.includes(formatMoney(192_000)) || w.includes(formatMoney(8_000)))).toBe(true);
+    const res = await check(form({ amountAgorot: 200_000, workEntryIds: ids }));
+    expect(res.statusCode).toBe(400);
+    const e = body<ErrorBody>(res);
+    expect(e.error).toBe("hours_amount_mismatch");
+    expect(e.fields?.amountAgorot).toContain(formatMoney(192_000));
+    expect(e.fields?.amountAgorot).toContain(formatMoney(8_000));
   });
 
-  it("warns when the amount is lower than the hours value", async () => {
+  it("refuses an amount lower than the hours value (a partial payment) and says what to do instead", async () => {
     const ids = await septemberBlock();
-    const c = body<HoursCheck>(await check(form({ amountAgorot: 150_000, workEntryIds: ids })));
-    expect(c.hours!.differenceAgorot).toBe(-42_000);
-    expect(c.warnings.some((w) => w.includes(formatMoney(192_000)) || w.includes(formatMoney(42_000)))).toBe(true);
+    const res = await check(form({ amountAgorot: 150_000, workEntryIds: ids }));
+    expect(res.statusCode).toBe(400);
+    const e = body<ErrorBody>(res);
+    expect(e.error).toBe("hours_amount_mismatch");
+    expect(e.fields?.amountAgorot).toContain(formatMoney(42_000));
+    expect(e.fields?.amountAgorot).toContain("תשלום חלקי");
+    expect(e.fields?.amountAgorot).toContain("להסיר את השעות");
   });
 
   it("refuses hours of another customer and unrated hours in the check as well", async () => {
@@ -558,10 +565,10 @@ describe("issuing from hours (POST /api/receipts with workEntryIds)", () => {
     nothingIssued();
   });
 
-  describe("amount different from the hours value", () => {
-    it("is refused without acceptHoursDifference, in both directions", async () => {
+  describe("amount different from the hours value (partial payment is out of scope)", () => {
+    it("is refused in both directions: nothing issued, every entry still unbilled", async () => {
       const ids = await septemberBlock();
-      for (const amountAgorot of [200_000, 150_000]) {
+      for (const amountAgorot of [200_000, 150_000, 192_001]) {
         const res = await issue(form({ workEntryIds: ids, amountAgorot }));
         expect(res.statusCode).toBe(400);
         expect(body<ErrorBody>(res).error).toBe("hours_amount_mismatch");
@@ -570,25 +577,28 @@ describe("issuing from hours (POST /api/receipts with workEntryIds)", () => {
       await expectUnbilled(ids);
     });
 
-    it("is accepted with acceptHoursDifference: the receipt carries the entered amount, the lines the hours value", async () => {
+    it("the former acceptHoursDifference override is gone: a partial payment never marks the hours as fully billed", async () => {
       const ids = await septemberBlock();
       const res = await issue(form({ workEntryIds: ids, amountAgorot: 150_000, acceptHoursDifference: true }));
-      expect(res.statusCode, res.payload).toBe(201);
-      const { receipt } = body<IssueBody>(res);
-      expect(receipt.amountAgorot).toBe(150_000);
-      expect(receipt.workEntries.reduce((s, l) => s + l.amountAgorot, 0)).toBe(192_000);
-      expectDbLinks(receipt.id, receipt.workEntries);
+      expect(res.statusCode).toBe(400);
+      expect(body<ErrorBody>(res).error).toBe("hours_amount_mismatch");
+      nothingIssued();
+      await expectUnbilled(ids);
 
       const more = await addHours(clientA, "2026-09-29", 60);
       const higher = await issue(form({ workEntryIds: [more], amountAgorot: 7_000, acceptHoursDifference: true }));
-      expect(higher.statusCode, higher.payload).toBe(201);
-      expect(body<IssueBody>(higher).receipt.amountAgorot).toBe(7_000);
+      expect(higher.statusCode).toBe(400);
+      nothingIssued();
     });
 
-    it("does not need the flag when the amount matches exactly", async () => {
+    it("the exact value issues; a stray acceptHoursDifference key is simply ignored", async () => {
       const ids = await septemberBlock();
       const res = await issue(form({ workEntryIds: ids, amountAgorot: 192_000, acceptHoursDifference: false }));
       expect(res.statusCode, res.payload).toBe(201);
+      const { receipt } = body<IssueBody>(res);
+      expect(receipt.amountAgorot).toBe(192_000);
+      expect(receipt.workEntries.reduce((s, l) => s + l.amountAgorot, 0)).toBe(192_000);
+      expectDbLinks(receipt.id, receipt.workEntries);
     });
   });
 });

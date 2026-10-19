@@ -174,7 +174,7 @@ describe("POST /api/receipts/check with hours", () => {
     const res = await check(form({ workEntryIds: ids }));
     expect(res.statusCode).toBe(200);
     const c = res.json() as ReceiptCheck;
-    expect(c.hours).toMatchObject({ entryCount: 4, minutes: 1920, amountAgorot: 192_000, differenceAgorot: 0, month: "2026-09" });
+    expect(c.hours).toMatchObject({ entryCount: 4, minutes: 1920, amountAgorot: 192_000, month: "2026-09" });
     expect(c.hours!.entries).toHaveLength(4);
     expect(c.warnings).toEqual([]);
     expect(linkCount()).toBe(0);
@@ -185,16 +185,16 @@ describe("POST /api/receipts/check with hours", () => {
     expect(((await check(form({ workEntryIds: [] }))).json() as ReceiptCheck).hours).toBeNull();
   });
 
-  it("states the difference explicitly in both directions", async () => {
+  it("refuses an amount that differs from the hours value, explaining the gap in both directions", async () => {
     const ids = septemberWeek();
-    const low = (await check(form({ amountAgorot: 180_000, workEntryIds: ids }))).json() as ReceiptCheck;
-    expect(low.hours!.differenceAgorot).toBe(-12_000);
-    expect(low.warnings).toEqual([
-      "הסכום שהוזן (₪ 1,800.00) נמוך ב־₪ 120.00 משווי השעות שנבחרו (₪ 1,920.00). כל השעות שנבחרו יסומנו כמחויבות במלואן.",
-    ]);
-    const high = (await check(form({ amountAgorot: 200_000, workEntryIds: ids }))).json() as ReceiptCheck;
-    expect(high.hours!.differenceAgorot).toBe(8_000);
-    expect(high.warnings[0]).toContain("גבוה ב־₪ 80.00 משווי השעות שנבחרו");
+    const low = await check(form({ amountAgorot: 180_000, workEntryIds: ids }));
+    expect(low.statusCode).toBe(400);
+    expect(low.json()).toMatchObject({ error: "hours_amount_mismatch" });
+    expect(low.json().fields.amountAgorot).toContain("הסכום שהוזן (₪ 1,800.00) נמוך ב־₪ 120.00 משווי השעות שנבחרו (₪ 1,920.00)");
+    expect(low.json().fields.amountAgorot).toContain("חיוב חלקי של שעות אינו נתמך");
+    const high = await check(form({ amountAgorot: 200_000, workEntryIds: ids }));
+    expect(high.statusCode).toBe(400);
+    expect(high.json().fields.amountAgorot).toContain("גבוה ב־₪ 80.00 משווי השעות שנבחרו");
   });
 
   it("refuses entries that can't be billed", async () => {
@@ -218,7 +218,6 @@ describe("POST /api/receipts/check with hours", () => {
     expect((await check(form({ workEntryIds: [0] }))).statusCode).toBe(400);
     expect((await check(form({ workEntryIds: ["1"] }))).statusCode).toBe(400);
     expect((await check(form({ workEntryIds: Array.from({ length: 501 }, (_, i) => i + 1) }))).json()).toMatchObject({ error: "validation" });
-    expect((await check(form({ workEntryIds: [1, 2], acceptHoursDifference: "yes" }))).statusCode).toBe(400);
   });
 });
 
@@ -298,25 +297,91 @@ describe("issuing a receipt from hours", () => {
     expect(fake.calls).toBe(0);
   });
 
-  it("refuses an amount that differs from the hours value unless accepted explicitly", async () => {
-    const ids = septemberWeek();
-    const refused = await issue(form({ amountAgorot: 180_000, workEntryIds: ids }));
-    expect(refused.statusCode).toBe(400);
-    expect(refused.json()).toMatchObject({ error: "hours_amount_mismatch" });
-    expect(refused.json().fields.amountAgorot).toContain("נמוך ב־₪ 120.00");
-    expect(receiptCount()).toBe(0);
-    expect(counter()).toBe(800005);
-    expect(fake.calls).toBe(0);
-    for (const id of ids) expect((await getEntry(id)).billedReceiptId).toBeNull();
+  describe("the amount must equal the hours value exactly (partial payment is out of scope)", () => {
+    it("refuses a lower amount: nothing is rendered, issued or billed, and the former override flag changes nothing", async () => {
+      const ids = septemberWeek();
+      for (const payload of [form({ amountAgorot: 180_000, workEntryIds: ids }), form({ amountAgorot: 180_000, workEntryIds: ids, acceptHoursDifference: true })]) {
+        const refused = await issue(payload);
+        expect(refused.statusCode).toBe(400);
+        expect(refused.json()).toMatchObject({ error: "hours_amount_mismatch" });
+        expect(refused.json().message).toContain("נמוך ב־₪ 120.00");
+        expect(refused.json().message).toContain("הקבלה לא הופקה");
+        expect(refused.json().fields.amountAgorot).toContain("תשלום חלקי");
+      }
+      expect(receiptCount()).toBe(0);
+      expect(counter()).toBe(800005);
+      expect(linkCount()).toBe(0);
+      expect(archiveFiles()).toEqual([]);
+      expect(pendingFiles()).toEqual([]);
+      expect(fake.calls).toBe(0);
+      for (const id of ids) expect((await getEntry(id)).billedReceiptId).toBeNull();
+      expect(t.db.prepare("SELECT COUNT(*) FROM audit_events WHERE entity = 'receipt'").pluck().get()).toBe(0);
+    });
 
-    const accepted = await issue(form({ amountAgorot: 180_000, workEntryIds: ids, acceptHoursDifference: true }));
-    expect(accepted.statusCode).toBe(201);
-    const { receipt } = accepted.json() as IssueResult;
-    expect(receipt.amountAgorot).toBe(180_000);
-    expect(receipt.workEntries).toHaveLength(4); // every selected entry is billed in full
-    for (const id of ids) expect((await getEntry(id)).billedReceiptId).toBe(receipt.id);
-    const detail = JSON.parse(t.db.prepare("SELECT detail FROM audit_events WHERE entity = 'receipt' AND action = 'issued'").pluck().get() as string);
-    expect(detail.warnings[0]).toContain("נמוך ב־₪ 120.00");
+    it("refuses a higher amount and an off-by-one agora alike", async () => {
+      const ids = septemberWeek();
+      for (const amountAgorot of [200_000, 192_001, 191_999]) {
+        const res = await issue(form({ amountAgorot, workEntryIds: ids }));
+        expect(res.statusCode, String(amountAgorot)).toBe(400);
+        expect(res.json()).toMatchObject({ error: "hours_amount_mismatch" });
+      }
+      expect(receiptCount()).toBe(0);
+      expect(fake.calls).toBe(0);
+    });
+
+    it("refuses the preview too, so no draft shows an amount the hours don't support", async () => {
+      const ids = septemberWeek();
+      const res = await t.app.inject({ method: "POST", url: "/api/receipts/preview", payload: form({ amountAgorot: 100_000, workEntryIds: ids }) });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ error: "hours_amount_mismatch" });
+      expect(fake.calls).toBe(0);
+    });
+
+    it("refuses inside the transaction when an entry changed after the form was filled", async () => {
+      const ids = septemberWeek();
+      // The form was prepared for ₪1,920.00; meanwhile one entry's rate was corrected to ₪70/h.
+      const edited = await t.app.inject({ method: "PUT", url: `/api/work-entries/${ids[0]}`, payload: { workDate: "2026-09-01", customerId, minutes: 480, description: "אימוני קרוספיט", hourlyRateAgorot: 7000 } });
+      expect(edited.statusCode, edited.payload).toBe(200);
+      const res = await issue(form({ amountAgorot: 192_000, workEntryIds: ids }));
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ error: "hours_amount_mismatch" });
+      expect(res.json().message).toContain("נמוך ב־₪ 80.00"); // 8 h × ₪10
+      expect(receiptCount()).toBe(0);
+      expect(counter()).toBe(800005);
+      for (const id of ids) expect((await getEntry(id)).billedReceiptId).toBeNull();
+
+      const draftNow = (await draft(ids)).json() as HoursDraft;
+      const ok = await issue(form({ amountAgorot: draftNow.amountAgorot, workEntryIds: ids }));
+      expect(ok.statusCode).toBe(201);
+      expect((ok.json() as IssueResult).receipt.amountAgorot).toBe(200_000);
+    });
+
+    it("a partial payment is recorded as a plain receipt: the hours stay unbilled for a later receipt", async () => {
+      const ids = septemberWeek();
+      const partial = await issue(form({ amountAgorot: 100_000, description: "תשלום חלקי, ספטמבר 2026" }));
+      expect(partial.statusCode).toBe(201);
+      expect((partial.json() as IssueResult).receipt.workEntries).toEqual([]);
+      for (const id of ids) expect((await getEntry(id)).billedReceiptId).toBeNull();
+      expect(linkCount()).toBe(0);
+
+      // Two of the four days were paid in full: those can be billed from hours, the others stay open.
+      const paid = await issue(form({ amountAgorot: 96_000, workEntryIds: ids.slice(0, 2) }));
+      expect(paid.statusCode).toBe(201);
+      expect((paid.json() as IssueResult).receipt.workEntries.map((l) => l.workEntryId)).toEqual(ids.slice(0, 2));
+      for (const id of ids.slice(2)) expect((await getEntry(id)).billedReceiptId).toBeNull();
+    });
+
+    it("the exact value issues, every selected entry is billed once and in full, and the audit carries no mismatch", async () => {
+      const ids = septemberWeek();
+      const res = await issue(form({ amountAgorot: 192_000, workEntryIds: ids }));
+      expect(res.statusCode).toBe(201);
+      const { receipt } = res.json() as IssueResult;
+      expect(receipt.workEntries.reduce((s, l) => s + l.amountAgorot, 0)).toBe(receipt.amountAgorot);
+      for (const id of ids) expect((await getEntry(id)).billedReceiptId).toBe(receipt.id);
+      const detail = JSON.parse(t.db.prepare("SELECT detail FROM audit_events WHERE entity = 'receipt' AND action = 'issued'").pluck().get() as string);
+      expect(detail.hoursAmountAgorot).toBe(192_000);
+      expect(detail.warnings).toEqual([]);
+    });
   });
 
   it("a failure before commit leaves the entries unbilled and the number unused", async () => {

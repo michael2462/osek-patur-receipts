@@ -539,29 +539,10 @@ textarea.input.nr-textarea {
   margin-top: var(--s-8);
 }
 
-.nr-hours-diff dd {
+/* The amount is fixed to the hours value while hours are attached. */
+.nr-amount .input:read-only {
   color: var(--text);
-  font-weight: var(--fw-medium);
-}
-
-/* The explicit confirmation in the issue dialog when the amount differs from the hours value. */
-.nr-hours-accept {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--s-8);
-  margin-top: var(--s-12);
-  padding: var(--s-12);
-  border: var(--hairline);
-  border-radius: var(--r-10);
-  background: var(--surface);
-  font-size: var(--fs-14);
-  line-height: 1.5;
-  cursor: pointer;
-}
-
-.nr-hours-accept input {
-  margin-top: 4px;
-  flex: none;
+  cursor: default;
 }
 
 /* The hours card on an issued receipt (ReceiptPage) shares the table and adds a footer line. */

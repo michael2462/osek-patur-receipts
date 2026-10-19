@@ -177,14 +177,11 @@ export interface ReceiptInput {
   /**
    * Unbilled, rated work entries of `customerId` to mark as billed by this receipt (I12). Each is
    * billed at most once; the receipt stores a snapshot of every line. Omit or [] for a receipt
-   * that isn't built from hours.
+   * that isn't built from hours. `amountAgorot` must then equal the sum of the lines' amounts
+   * exactly (400 hours_amount_mismatch otherwise): partial allocation is out of scope, and a
+   * partial payment is never recorded as the hours being fully billed.
    */
   workEntryIds?: number[];
-  /**
-   * Required at issue when `amountAgorot` differs from the value of the selected hours: the user
-   * confirmed explicitly that every selected entry is still marked as fully billed.
-   */
-  acceptHoursDifference?: boolean;
 }
 
 /** One work entry as billed (or about to be billed) on a receipt: the snapshot that goes on the link. */
@@ -198,15 +195,13 @@ export interface ReceiptHoursLine {
   description: string | null;
 }
 
-/** The hours attached to a receipt being checked: what will be linked, and how it compares with the amount. */
+/** The hours attached to a receipt being checked: what will be linked. The amount always equals `amountAgorot`. */
 export interface ReceiptHours {
   entries: ReceiptHoursLine[];
   entryCount: number;
   minutes: number;
-  /** Sum of the per-entry amounts. */
+  /** Sum of the per-entry amounts; the receipt's amount. */
   amountAgorot: number;
-  /** entered amount − hours value (0 when equal) */
-  differenceAgorot: number;
   /** 'YYYY-MM' when every entry is in the same month, else null. */
   month: string | null;
   suggestedDescription: string;

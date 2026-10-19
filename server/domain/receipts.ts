@@ -118,7 +118,6 @@ const receiptSchema = z.object({
     .max(MAX_WORK_ENTRIES_PER_RECEIPT, `אפשר לחייב עד ${MAX_WORK_ENTRIES_PER_RECEIPT} רישומים בקבלה אחת`)
     .optional()
     .transform((ids) => [...new Set(ids ?? [])]),
-  acceptHoursDifference: z.boolean("ערך לא תקין").optional(),
 }, "הבקשה אינה תקינה.");
 
 type ParsedInput = z.output<typeof receiptSchema>;
@@ -160,37 +159,33 @@ interface Prepared {
   hours: ReceiptHours | null;
 }
 
-/** The hours block of a check: the lines, their totals and how the entered amount compares. */
-function hoursFor(lines: ReceiptHoursLine[], amountAgorot: number): ReceiptHours {
-  const summary = summarize(lines);
-  return { entries: lines, ...summary, differenceAgorot: amountAgorot - summary.amountAgorot };
+/** The hours block of a check: the lines and their totals. */
+function hoursFor(lines: ReceiptHoursLine[]): ReceiptHours {
+  return { entries: lines, ...summarize(lines) };
 }
 
 /**
- * The entered amount differs from the value of the selected hours. Partial allocation isn't
- * supported: either the user accepts that every selected entry is marked as fully billed, or
- * deselects hours. Said in both directions, with the figures.
+ * A receipt built from hours is always for exactly the value of those hours, in agorot. Partial
+ * allocation is out of scope: a smaller (or larger) amount is refused, never "accepted" with every
+ * entry still marked as fully billed. Said in both directions, with the figures and what to do
+ * instead. Checked on /check, /preview and at issue (twice: before rendering and again inside the
+ * transaction, in case an entry was edited meanwhile), so nothing is rendered or written first.
  */
-function hoursDifferenceText(hours: ReceiptHours): string {
-  const entered = formatMoney(hours.amountAgorot + hours.differenceAgorot);
-  const value = formatMoney(hours.amountAgorot);
-  const gap = formatMoney(Math.abs(hours.differenceAgorot));
-  const direction = hours.differenceAgorot < 0 ? `נמוך ב־${gap} מ` : `גבוה ב־${gap} מ`;
-  return `הסכום שהוזן (${entered}) ${direction}שווי השעות שנבחרו (${value}). כל השעות שנבחרו יסומנו כמחויבות במלואן.`;
-}
-
-/**
- * Issuing with hours whose value differs from the amount needs the user's explicit confirmation
- * (acceptHoursDifference). Refused before anything is rendered or written.
- */
-function assertHoursAccepted(hours: ReceiptHours | null, input: ParsedInput): void {
-  if (!hours || hours.differenceAgorot === 0 || input.acceptHoursDifference === true) return;
-  throw new DomainError(
-    "hours_amount_mismatch",
-    `${hoursDifferenceText(hours)} כדי להפיק בכל זאת יש לאשר זאת במפורש, או לשנות את הסכום או את השעות שנבחרו. הקבלה לא הופקה.`,
-    400,
-    { amountAgorot: hoursDifferenceText(hours) },
+export function hoursAmountMismatch(hours: ReceiptHours, amountAgorot: number): string {
+  const gap = formatMoney(Math.abs(amountAgorot - hours.amountAgorot));
+  const direction = amountAgorot < hours.amountAgorot ? `נמוך ב־${gap} מ` : `גבוה ב־${gap} מ`;
+  return (
+    `הסכום שהוזן (${formatMoney(amountAgorot)}) ${direction}שווי השעות שנבחרו (${formatMoney(hours.amountAgorot)}). ` +
+    `קבלה שנוצרת משעות עבודה חייבת להיות על שווי השעות בדיוק, כדי שכל רישום יסומן כמחויב פעם אחת ובמלואו. ` +
+    `אם התקבל תשלום חלקי: אפשר לבחור רק את הרישומים ששולמו במלואם, או להסיר את השעות מהטופס ולהפיק קבלה רגילה על הסכום שהתקבל (השעות יישארו לא מחויבות). ` +
+    `חיוב חלקי של שעות אינו נתמך.`
   );
+}
+
+function assertHoursMatch(hours: ReceiptHours | null, amountAgorot: number): void {
+  if (!hours || hours.amountAgorot === amountAgorot) return;
+  const text = hoursAmountMismatch(hours, amountAgorot);
+  throw new DomainError("hours_amount_mismatch", `${text} הקבלה לא הופקה.`, 400, { amountAgorot: text });
 }
 
 function lastMainIssue(db: DB): { issue_date: string; number: number } | undefined {
@@ -238,9 +233,9 @@ function prepare(db: DB, input: ParsedInput, now: Date): Prepared {
     );
   }
 
-  const hours = input.workEntryIds.length ? hoursFor(billableEntries(db, input.customerId, input.workEntryIds), input.amountAgorot) : null;
+  const hours = input.workEntryIds.length ? hoursFor(billableEntries(db, input.customerId, input.workEntryIds)) : null;
+  assertHoursMatch(hours, input.amountAgorot);
   const warnings = warningsFor(db, input, issueDate);
-  if (hours && hours.differenceAgorot !== 0) warnings.push(hoursDifferenceText(hours));
 
   return {
     input,
@@ -507,8 +502,7 @@ export async function issueReceipt(deps: ReceiptDeps, body: unknown, faults: Iss
     }
 
     const issuedAt = new Date();
-    const p = prepare(db, input, issuedAt);
-    assertHoursAccepted(p.hours, input);
+    const p = prepare(db, input, issuedAt); // refuses hours whose value differs from the amount
     const number = getNextReceiptNumber(db);
     integrity.assertIssuable();
 
@@ -577,8 +571,8 @@ export async function issueReceipt(deps: ReceiptDeps, body: unknown, faults: Iss
           // them: nothing is ever marked billed without a committed receipt.
           let hours: ReceiptHours | null = null;
           if (input.workEntryIds.length) {
-            hours = hoursFor(billableEntries(db, input.customerId, input.workEntryIds), input.amountAgorot);
-            assertHoursAccepted(hours, input); // an entry edited meanwhile may have changed the value
+            hours = hoursFor(billableEntries(db, input.customerId, input.workEntryIds));
+            assertHoursMatch(hours, input.amountAgorot); // an entry edited meanwhile may have changed the value
             linkWorkEntries(db, newId, hours.entries);
           }
           audit(db, "receipt", newId, "issued", {

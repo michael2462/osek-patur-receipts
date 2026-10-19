@@ -37,12 +37,6 @@ function hoursParam(raw: string | null): number[] | null {
   return ids.length ? ids : null;
 }
 
-/** "הסכום נמוך ב־₪ 120.00 משווי השעות" / "גבוה ב־…", for the summary and the dialog. */
-function differenceText(amountAgorot: number, hoursAgorot: number): string {
-  const gap = formatMoney(Math.abs(amountAgorot - hoursAgorot));
-  return amountAgorot < hoursAgorot ? `הסכום נמוך ב־${gap} משווי השעות` : `הסכום גבוה ב־${gap} משווי השעות`;
-}
-
 export function NewReceiptPage() {
   const { settings } = useSettings();
   const integrity = useIntegrity();
@@ -114,9 +108,10 @@ export function NewReceiptPage() {
       .catch((e: ApiFailure) => setFormError(e.message));
   }, []); // once, on mount: customerId here is only the initial value
 
-  // The draft for the attached hours: lines, problems, totals and a suggested description. On mount it
-  // prefills the amount and the description (both stay editable); after a refusal it only refreshes
-  // the list, so what the user typed is kept.
+  // The draft for the attached hours: lines, problems, totals and a suggested description. The amount
+  // is always the hours value (a receipt from hours is for exactly that; partial allocation is out of
+  // scope), so it follows every (re)load. The description is suggested once, on mount, and stays
+  // editable; after a refusal only the list and the amount are refreshed.
   async function loadDraft(prefill: boolean) {
     if (!hoursIds || customerId === null) return;
     try {
@@ -124,8 +119,11 @@ export function NewReceiptPage() {
       if (hoursDetached.current) return;
       setDraft(d);
       setDraftError(null);
-      if (prefill && d.entries.length) {
+      if (d.entries.length) {
         setAmount(amountText(d.amountAgorot));
+        setErrors((x) => ({ ...x, amountAgorot: "" }));
+      }
+      if (prefill && d.entries.length) {
         setDescription(d.suggestedDescription);
         setDescriptionSuggested(true);
       }
@@ -139,7 +137,7 @@ export function NewReceiptPage() {
     void loadDraft(true);
   }, []); // once, on mount: later refreshes are explicit (loadDraft(false))
 
-  /** Takes the hours off the form: the customer unlocks and nothing is marked as billed. The amount and description stay as they are. */
+  /** Takes the hours off the form: the customer unlocks, nothing is marked as billed, and the amount becomes editable again (it keeps the hours value as a starting point). The description stays as it is. */
   function detachHours() {
     hoursDetached.current = true;
     setHoursIds(null);
@@ -191,7 +189,8 @@ export function NewReceiptPage() {
   const hoursLines = hoursAttached && draft ? draft.entries : [];
   const hoursValue = hoursLines.reduce((sum, l) => sum + l.amountAgorot, 0);
   const hoursMinutes = hoursLines.reduce((sum, l) => sum + l.minutes, 0);
-  const hoursDiffer = hoursLines.length > 0 && amountValid && amountAgorot !== hoursValue;
+  // With hours attached the amount is fixed to their value: the field is read-only and the summary says so.
+  const amountLocked = hoursLines.length > 0;
   const clear = (key: string) => (setErrors((x) => ({ ...x, [key]: "" })), setFormError(null));
   /** aria-describedby from the ids that are present. */
   const describe = (...list: (string | false | undefined)[]) => list.filter(Boolean).join(" ") || undefined;
@@ -279,15 +278,12 @@ export function NewReceiptPage() {
     }
   }
 
-  /** `acceptDifference`: the dialog's checkbox, ticked only when the amount differs from the hours value. */
-  async function issue(acceptDifference: boolean) {
+  async function issue() {
     if (issuing.current) return;
     issuing.current = true;
     setBusy("issue");
     try {
-      const payload: ReceiptInput = { ...input(), issueToken };
-      if (hoursLines.length) payload.acceptHoursDifference = acceptDifference;
-      const { receipt, replayed } = await api.issueReceipt(payload);
+      const { receipt, replayed } = await api.issueReceipt({ ...input(), issueToken });
       navigate(`/receipts/${receipt.id}`, { replace: true, state: { issued: true, replayed } });
     } catch (err) {
       const e = err as ApiFailure;
@@ -345,6 +341,7 @@ export function NewReceiptPage() {
 
   const customerErrorId = `${ids.customer}-error`;
   const amountErrorId = `${ids.amount}-error`;
+  const amountLockedId = `${ids.amount}-locked`;
   const descriptionNoteId = `${ids.description}-note`;
   const descriptionErrorId = `${ids.description}-error`;
   const noteNoteId = `${ids.note}-note`;
@@ -415,6 +412,14 @@ export function NewReceiptPage() {
                 <label htmlFor={ids.amount}>
                   סכום<span className="required"> *</span>
                 </label>
+                {amountLocked && (
+                  <span id={amountLockedId} className="nr-note">
+                    שווי השעות שנבחרו ·{" "}
+                    <button type="button" className="link-button" onClick={detachHours}>
+                      הסרת השעות
+                    </button>
+                  </span>
+                )}
               </div>
               <div className="nr-amount">
                 <input
@@ -425,9 +430,10 @@ export function NewReceiptPage() {
                   placeholder="0.00"
                   autoComplete="off"
                   value={amount}
+                  readOnly={amountLocked}
                   aria-required="true"
                   aria-invalid={errors.amountAgorot ? true : undefined}
-                  aria-describedby={describe(errors.amountAgorot && amountErrorId)}
+                  aria-describedby={describe(errors.amountAgorot && amountErrorId, amountLocked && amountLockedId)}
                   onChange={(e) => (setAmount(e.target.value), clear("amountAgorot"))}
                   onBlur={() => amountValid && setAmount(amountText(amountAgorot!))}
                 />
@@ -533,7 +539,9 @@ export function NewReceiptPage() {
               )}
               {hoursLines.length > 0 && (
                 <p className="nr-note nr-hours-foot">
-                  כל הרישומים שברשימה יסומנו כמחויבים בקבלה זו. בקבלה עצמה הם מופיעים דרך שורת התיאור בלבד.
+                  סכום הקבלה הוא שווי הרישומים שברשימה, וכולם יסומנו כמחויבים בקבלה זו. בקבלה עצמה הם מופיעים דרך שורת
+                  התיאור בלבד. התקבל תשלום חלקי? יש לחזור לשעות ולבחור רק את הרישומים ששולמו במלואם, או להסיר את השעות
+                  ולהפיק קבלה רגילה על הסכום שהתקבל (השעות יישארו לא מחויבות).
                 </p>
               )}
             </section>
@@ -698,26 +706,13 @@ export function NewReceiptPage() {
 
             <dl className="nr-sum-list">
               {hoursLines.length > 0 && (
-                <>
-                  <div>
-                    <dt>שווי השעות</dt>
-                    <dd>
-                      <bdi dir="ltr">{formatMoney(hoursValue)}</bdi> <span className="muted">· {formatHours(hoursMinutes)} ש׳</span>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>סכום הקבלה</dt>
-                    <dd>
-                      <bdi dir="ltr">{amountValid ? formatMoney(amountAgorot!) : "—"}</bdi>
-                    </dd>
-                  </div>
-                  {hoursDiffer && (
-                    <div className="nr-hours-diff" role="status">
-                      <dt>הפרש</dt>
-                      <dd>{differenceText(amountAgorot!, hoursValue)}. כל השעות יסומנו כמחויבות.</dd>
-                    </div>
-                  )}
-                </>
+                <div>
+                  <dt>שעות</dt>
+                  <dd>
+                    {hoursLines.length} רישומים · <bdi>{formatHours(hoursMinutes)}</bdi> ש׳ · <bdi dir="ltr">{formatMoney(hoursValue)}</bdi>
+                    <span className="muted"> · הסכום נקבע לפיהן</span>
+                  </dd>
+                </div>
               )}
               <div>
                 <dt>תשלום</dt>
@@ -789,7 +784,7 @@ export function NewReceiptPage() {
         retry={responseLost}
         busy={busy === "issue"}
         onCancel={() => setConfirm(null)}
-        onConfirm={(accept) => void issue(accept)}
+        onConfirm={() => void issue()}
       />
 
       <NewCustomerDialog
@@ -823,19 +818,14 @@ function IssueDialog({
   retry: boolean;
   busy: boolean;
   onCancel: () => void;
-  /** `accepted`: the user ticked the hours-difference confirmation (false when it wasn't needed). */
-  onConfirm: (accepted: boolean) => void;
+  onConfirm: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const open = check !== null;
-  // The explicit confirmation when the amount differs from the hours value; starts unticked every time.
-  const [accepted, setAccepted] = useState(false);
-  const needsAccept = !!check?.hours && check.hours.differenceAgorot !== 0;
 
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
-    setAccepted(false);
     if (open && !d.open) d.showModal();
     if (!open && d.open) d.close();
   }, [open, check]);
@@ -873,7 +863,7 @@ function IssueDialog({
                     <dt>שווי השעות</dt>
                     <dd>
                       <bdi dir="ltr">{formatMoney(check.hours.amountAgorot)}</bdi>
-                      {needsAccept && <span className="muted"> · {differenceText(check.amountAgorot, check.hours.amountAgorot)}</span>}
+                      <span className="muted"> · זהו סכום הקבלה · כל הרישומים יסומנו כמחויבים</span>
                     </dd>
                   </div>
                 </>
@@ -913,12 +903,6 @@ function IssueDialog({
                 </ul>
               </div>
             )}
-            {needsAccept && (
-              <label className="nr-hours-accept">
-                <input type="checkbox" checked={accepted} disabled={busy} onChange={(e) => setAccepted(e.target.checked)} />
-                <span>אני מבין/ה שהסכום שונה משווי השעות וכל השעות שנבחרו יסומנו כמחויבות</span>
-              </label>
-            )}
             <p className="muted issue-final">אחרי ההפקה הקבלה נשמרת כקובץ סופי, ולא ניתן לערוך או למחוק אותה.</p>
           </div>
           <div className="card-footer">
@@ -928,8 +912,8 @@ function IssueDialog({
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => onConfirm(needsAccept && accepted)}
-              disabled={busy || (needsAccept && !accepted)}
+              onClick={onConfirm}
+              disabled={busy}
               autoFocus
             >
               {busy ? "מפיק…" : "הפקת קבלה"}
