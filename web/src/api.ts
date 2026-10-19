@@ -4,6 +4,8 @@ import type {
   ArchiveQuery,
   ReceiptArchive,
   BillingStatusFilter,
+  CancelInput,
+  CancelResult,
   Customer,
   CustomerInput,
   CustomerMatch,
@@ -125,6 +127,8 @@ export const api = {
   receiptArchive: (query: ArchiveQuery | Partial<Record<keyof ArchiveQuery, string | null>>) =>
     request<ReceiptArchive>("GET", `/api/receipts/archive?${archiveSearch(query)}`),
   getReceipt: (id: number) => request<Receipt>("GET", `/api/receipts/${id}`),
+  /** Cancels an issued receipt (Step 8): an append-only record and a separate document; the original is untouched. */
+  cancelReceipt: (id: number, input: CancelInput) => request<CancelResult>("POST", `/api/receipts/${id}/cancel`, input),
   checkReceipt: (input: ReceiptInput) => request<ReceiptCheck>("POST", "/api/receipts/check", input),
   previewReceipt: (input: ReceiptInput) => requestBlob("/api/receipts/preview", input),
   issueReceipt: (input: ReceiptInput) => request<IssueResult>("POST", "/api/receipts", input),
@@ -145,5 +149,6 @@ export function archiveSearch(query: ArchiveQuery | Partial<Record<keyof Archive
 }
 
 export const receiptPdfUrl = (id: number, download = false) => `/api/receipts/${id}/pdf${download ? "?download=1" : ""}`;
+export const cancellationPdfUrl = (id: number, download = false) => `/api/receipts/${id}/cancellation.pdf${download ? "?download=1" : ""}`;
 
 export const assetUrl = (sha: string) => `/api/assets/${sha}`;

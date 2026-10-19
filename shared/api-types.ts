@@ -281,11 +281,37 @@ export interface Receipt extends ReceiptSummary {
   pdfSha256: string;
   /** The hours billed on this receipt, as snapshotted at issue (I12); [] for a receipt without hours. */
   workEntries: ReceiptHoursLine[];
+  /** Set once the receipt is cancelled (Step 8, I6): the append-only record and its separate document. */
+  cancellation: ReceiptCancellation | null;
 }
 
 export interface IssueResult {
   receipt: Receipt;
   /** True when this request repeated an earlier one (same issueToken): nothing new was issued. */
+  replayed: boolean;
+}
+
+/** The cancellation record of a receipt. The original row and file are untouched; this is the extra record. */
+export interface ReceiptCancellation {
+  /** 'YYYY-MM-DD', Israel time, set by the server. */
+  cancelDate: string;
+  cancelledAt: string;
+  reason: string;
+  /** The cancellation document ("קבלה N (מבוטלת)"), stored next to the original. */
+  pdfFileName: string;
+  pdfSha256: string;
+}
+
+/** POST /api/receipts/:id/cancel. */
+export interface CancelInput {
+  /** A UUID made once per dialog: a retry after a lost response returns the cancellation already made. */
+  cancelToken: string;
+  reason: string;
+}
+
+export interface CancelResult {
+  receipt: Receipt;
+  /** True when this request repeated an earlier one (same cancelToken): nothing new happened. */
   replayed: boolean;
 }
 
@@ -320,6 +346,8 @@ export interface OriginalProblem {
   number: number;
   path: string;
   problem: "missing" | "hash_mismatch";
+  /** Which stored document of the receipt: its original, or its cancellation document (Step 8). */
+  document: "original" | "cancellation";
   acknowledged: Acknowledged | null;
 }
 

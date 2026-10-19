@@ -1,0 +1,71 @@
+/* Receipt page: the cancellation action, dialog and record (Step 8). */
+
+/* A secondary action, never the primary one; red only on hover so it reads as "careful", not "go". */
+.rp-cancel-btn:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: var(--bg);
+}
+
+.rp-cancel-dialog .issue-summary {
+  margin-bottom: var(--s-4);
+}
+
+.rp-cancel-facts {
+  margin: 0;
+  padding: 0 var(--s-20) 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  font-size: var(--fs-14);
+  line-height: 1.55;
+  color: var(--text-2);
+}
+
+.rp-cancel-facts strong {
+  color: var(--text);
+}
+
+.rp-cancel-confirm {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-8);
+  padding: var(--s-12);
+  border: var(--hairline);
+  border-radius: var(--r-10);
+  background: var(--surface);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.rp-cancel-confirm input {
+  margin-top: 4px;
+  flex: none;
+}
+
+.rp-cancel-dialog .btn-danger {
+  border-color: var(--danger);
+}
+
+.rp-cancel-dialog .btn-danger:hover:not(:disabled) {
+  background: var(--danger);
+  color: #fff;
+}
+
+.rp-cancel-card .card-header p {
+  margin: var(--s-4) 0 0;
+  color: var(--text-3, var(--text-2));
+  font-size: var(--fs-13);
+}
+
+.rp-cancel-file {
+  border-top: var(--hairline);
+}
+
+@media (max-width: 600px) {
+  .rp-cancel-dialog .card-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+}

@@ -303,6 +303,7 @@ function image(db: DB, files: FileStore, sha: string | null): ReceiptImage | nul
   const asset = sha ? readAsset(db, files, sha) : null;
   return asset ? { mime: asset.mime as ReceiptImage["mime"], data: asset.data } : null;
 }
+export { image as receiptImage };
 
 function documentFor(db: DB, files: FileStore, p: Prepared, variant: ReceiptDocument["variant"], number: number | null): ReceiptDocument {
   const { input, business } = p;
@@ -379,7 +380,7 @@ export function archivePath(paymentDate: string, number: number, customerName: s
   return `archive/${paymentDate.slice(0, 4)}/${paymentDate.slice(5, 7)}/${number}_${fileSlug(customerName)}.pdf`;
 }
 
-interface ReceiptRow {
+export interface ReceiptRow {
   id: number;
   series: string;
   number: number;
@@ -404,6 +405,9 @@ interface ReceiptRow {
   pdf_path: string;
   pdf_sha256: string;
   status: Receipt["status"];
+  cancellation_id: number | null;
+  cancelled_at: string | null;
+  cancel_reason: string | null;
 }
 
 function toSummary(r: ReceiptRow): ReceiptSummary {
@@ -437,10 +441,19 @@ function toReceipt(db: DB, r: ReceiptRow): Receipt {
     pdfFileName: r.pdf_path.split("/").pop()!,
     pdfSha256: r.pdf_sha256,
     workEntries: receiptWorkEntries(db, r.id),
+    cancellation: cancellationOf(db, r.id),
   };
 }
 
-function rowById(db: DB, id: number): ReceiptRow | undefined {
+/** The cancellation record (Step 8), read here so a Receipt is complete; the flow itself is in cancellations.ts. */
+function cancellationOf(db: DB, receiptId: number): Receipt["cancellation"] {
+  const c = db.prepare("SELECT cancel_date, cancelled_at, reason, pdf_path, pdf_sha256 FROM cancellations WHERE receipt_id = ?").get(receiptId) as
+    | { cancel_date: string; cancelled_at: string; reason: string; pdf_path: string; pdf_sha256: string }
+    | undefined;
+  return c ? { cancelDate: c.cancel_date, cancelledAt: c.cancelled_at, reason: c.reason, pdfFileName: c.pdf_path.split("/").pop()!, pdfSha256: c.pdf_sha256 } : null;
+}
+
+export function rowById(db: DB, id: number): ReceiptRow | undefined {
   return db.prepare("SELECT * FROM receipts_view WHERE id = ?").get(id) as ReceiptRow | undefined;
 }
 

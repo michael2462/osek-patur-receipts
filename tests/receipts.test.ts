@@ -424,7 +424,7 @@ describe("snapshots and the stored original (I11)", () => {
 
     const restarted = buildApp({ db: t.db, files: t.files, pdf: fake });
     const health = (await restarted.inject({ method: "GET", url: "/api/health" })).json();
-    expect(health.integrity.problems).toEqual([{ receiptId: receipt.id, number: 800005, path: rel, problem: "hash_mismatch", acknowledged: null }]);
+    expect(health.integrity.problems).toEqual([{ receiptId: receipt.id, number: 800005, path: rel, problem: "hash_mismatch", document: "original", acknowledged: null }]);
     expect(health.integrity.blocked).toBe(true);
     fs.unlinkSync(abs); // not fs.rmSync: on Windows, Node 24's rmSync silently skips Hebrew file names
     const again = buildApp({ db: t.db, files: t.files, pdf: fake });

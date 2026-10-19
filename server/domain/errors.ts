@@ -33,6 +33,10 @@ const TRIGGER_MESSAGES: [RegExp, string][] = [
   [/billing link does not match the work entry/, "פרטי השעות השתנו בזמן ההפקה ולכן לא חויבו. הקבלה לא הופקה; אפשר לנסות שוב."],
   [/hours can only be billed on receipts issued by this app/, "אפשר לחייב שעות רק בקבלות שהופקו באפליקציה."],
   [/archive instead/, "ללקוח יש קבלות או שעות עבודה, ולכן אי אפשר למחוק אותו. אפשר להעביר אותו לארכיון."],
+  // cancellations (I6, Step 8): once per receipt, app receipts only, append-only.
+  [/UNIQUE constraint failed: cancellations\.receipt_id/, "הקבלה כבר בוטלה. אי אפשר לבטל קבלה פעמיים."],
+  [/only receipts issued by this app can be cancelled/, "אפשר לבטל כאן רק קבלות שהופקו באפליקציה. קבלה שיובאה ממערכת אחרת מבוטלת במערכת שבה הופקה."],
+  [/cancellations are immutable|cancellations cannot be deleted/, "רשומת ביטול נשמרת לצמיתות ואינה ניתנת לשינוי או למחיקה."],
 ];
 
 export function translateDbError(err: unknown): DomainError | null {

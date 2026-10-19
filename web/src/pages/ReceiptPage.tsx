@@ -1,22 +1,31 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import type { Receipt } from "../../../shared/api-types";
 import { formatDate, formatDateTime, formatMoney } from "../../../shared/format";
 import { PAYMENT_METHOD_DEFS, paymentDetailSegments } from "../../../shared/payment-methods";
 import { formatHours, monthLabel } from "../../../shared/hours";
-import { api, ApiFailure, receiptPdfUrl } from "../api";
+import { api, ApiFailure, cancellationPdfUrl, receiptPdfUrl } from "../api";
+import { useIntegrity } from "../integrity-context";
 import { DownloadIcon, OpenIcon } from "../components/ArchiveTable";
 import "./NewReceiptPage.css"; // the nr-hours-* table, shared with the new-receipt form
+import "./ReceiptPage.css";
+
+const MAX_REASON_LENGTH = 500;
 
 export function ReceiptPage() {
   const { id } = useParams();
   const location = useLocation();
   const state = location.state as { issued?: boolean; replayed?: boolean } | null;
+  const integrity = useIntegrity();
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  // Set right after a successful cancellation from this page: the confirmation notice.
+  const [justCancelled, setJustCancelled] = useState<"done" | "replayed" | null>(null);
 
   useEffect(() => {
     setReceipt(null);
+    setJustCancelled(null);
     api
       .getReceipt(Number(id))
       .then(setReceipt)
@@ -43,6 +52,9 @@ export function ReceiptPage() {
     .join(" / ");
 
   const paidMonth = receipt.paymentDate.slice(0, 7);
+  const cancelled = receipt.status === "cancelled";
+  // Only receipts this app issued can be cancelled here; imported ones belong to their own system.
+  const canCancel = !cancelled && receipt.sourceSystem === "app";
 
   return (
     <div className="page">
@@ -51,9 +63,7 @@ export function ReceiptPage() {
         <div>
           <h1 className="title-row">
             קבלה <bdi>{receipt.number}</bdi>
-            <span className={receipt.status === "issued" ? "badge badge-ok" : "badge badge-cancelled"}>
-              {receipt.status === "issued" ? "הופקה" : "מבוטלת"}
-            </span>
+            <span className={cancelled ? "badge badge-cancelled" : "badge badge-ok"}>{cancelled ? "מבוטלת" : "הופקה"}</span>
           </h1>
           <p>
             <bdi>{receipt.customerName}</bdi> · <bdi dir="ltr">{formatMoney(receipt.amountAgorot)}</bdi> · תויקה ב
@@ -61,6 +71,11 @@ export function ReceiptPage() {
           </p>
         </div>
         <div className="actions">
+          {canCancel && (
+            <button type="button" className="btn rp-cancel-btn" onClick={() => setCancelOpen(true)}>
+              ביטול קבלה
+            </button>
+          )}
           <a className="btn" href={receiptPdfUrl(receipt.id)} target="_blank" rel="noopener">
             <OpenIcon />
             פתיחת PDF
@@ -72,13 +87,25 @@ export function ReceiptPage() {
         </div>
       </header>
 
-      {receipt.status === "cancelled" && (
-        <div className="notice notice-warning" role="status">
-          הקבלה בוטלה ולכן אינה נספרת בהכנסות. הקבלה המקורית וקובץ המקור שלה נשמרים כפי שהיו.
+      {justCancelled && (
+        <div className="notice notice-success" role="status">
+          {justCancelled === "replayed"
+            ? "הקבלה כבר בוטלה בבקשה קודמת מאותו חלון (למשל ניסיון חוזר אחרי תקלת תקשורת); לא נרשם ביטול נוסף."
+            : "הקבלה בוטלה. הודעת הביטול נשמרה בארכיון ליד הקבלה המקורית, שלא השתנתה."}
         </div>
       )}
 
-      {state?.issued && (
+      {cancelled && receipt.cancellation && (
+        <div className="notice notice-warning" role="status">
+          {/* One child: .notice is a flex row, and separate text/bdi nodes would be laid out as items. */}
+          <span>
+            הקבלה בוטלה ב־<bdi>{formatDate(receipt.cancellation.cancelDate)}</bdi> ולכן אינה נספרת בהכנסות. הקבלה המקורית וקובץ המקור שלה
+            נשמרים כפי שהיו, והמספר <bdi>{receipt.number}</bdi> נשאר תפוס ולא ישמש שוב.
+          </span>
+        </div>
+      )}
+
+      {state?.issued && !justCancelled && (
         <div className="notice notice-success" role="status">
           {state.replayed
             ? "הקבלה הזו כבר הופקה בבקשה קודמת מאותו טופס (למשל ניסיון חוזר אחרי תקלת תקשורת), ולכן לא הופקה קבלה נוספת."
@@ -120,10 +147,12 @@ export function ReceiptPage() {
           <Detail label="הערה פרטית" hint="לא מודפסת" wide multiline>
             {receipt.internalNote}
           </Detail>
-          <Detail label="סטטוס">{receipt.status === "issued" ? "הופקה" : "מבוטלת"}</Detail>
+          <Detail label="סטטוס">{cancelled ? "מבוטלת" : "הופקה"}</Detail>
           <Detail label="הופקה ב">{receipt.issuedAt ? <bdi>{formatDateTime(receipt.issuedAt)}</bdi> : null}</Detail>
         </dl>
       </section>
+
+      {receipt.cancellation && <CancellationCard receipt={receipt} />}
 
       {receipt.workEntries.length > 0 && <BilledHours receipt={receipt} />}
 
@@ -139,6 +168,7 @@ export function ReceiptPage() {
               <span>
                 <span className="nowrap">SHA-256</span> <bdi dir="ltr" title={receipt.pdfSha256}>{receipt.pdfSha256.slice(0, 16)}…</bdi> · ההורדה מחזירה תמיד את
                 הקובץ שנשמר בהפקה, אחרי בדיקת התאמה.
+                {cancelled && " גם אחרי הביטול הקובץ הזה לא השתנה."}
               </span>
             </span>
           </div>
@@ -154,7 +184,241 @@ export function ReceiptPage() {
           </div>
         </div>
       </section>
+
+      {canCancel && (
+        <CancelDialog
+          open={cancelOpen}
+          receipt={receipt}
+          blocked={integrity.blocked}
+          onClose={() => setCancelOpen(false)}
+          onCancelled={(updated, replayed) => {
+            setCancelOpen(false);
+            setReceipt(updated);
+            setJustCancelled(replayed ? "replayed" : "done");
+            integrity.reload();
+            window.scrollTo({ top: 0 });
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/** The cancellation record and its document (Step 8). */
+function CancellationCard({ receipt }: { receipt: Receipt }) {
+  const c = receipt.cancellation!;
+  return (
+    <section className="card rp-cancel-card" aria-labelledby="cancellation-title">
+      <div className="card-header">
+        <h2 id="cancellation-title">ביטול הקבלה</h2>
+        <p>רשומת הביטול נשמרת לצמיתות. הקבלה המקורית לא נערכה ולא נמחקה.</p>
+      </div>
+      <dl className="card-body details">
+        <Detail label="תאריך הביטול">
+          <bdi>{formatDate(c.cancelDate)}</bdi>
+        </Detail>
+        <Detail label="נרשם ב">
+          <bdi>{formatDateTime(c.cancelledAt)}</bdi>
+        </Detail>
+        <Detail label="סיבת הביטול" wide multiline>
+          {c.reason}
+        </Detail>
+      </dl>
+      <div className="card-body original-file rp-cancel-file">
+        <div className="original-file-name">
+          <span className="original-file-icon" aria-hidden="true">
+            PDF
+          </span>
+          <span className="original-file-text">
+            <strong>הודעת הביטול</strong>
+            <bdi dir="ltr">{c.pdfFileName}</bdi>
+            <span>
+              <span className="nowrap">SHA-256</span> <bdi dir="ltr" title={c.pdfSha256}>{c.pdfSha256.slice(0, 16)}…</bdi> · מסמך נפרד עם סימון „מבוטל”,
+              תאריך הביטול והסיבה; נשמר ליד הקבלה המקורית.
+            </span>
+          </span>
+        </div>
+        <div className="actions">
+          <a className="btn" href={cancellationPdfUrl(receipt.id)} target="_blank" rel="noopener">
+            <OpenIcon />
+            פתיחה
+          </a>
+          <a className="btn" href={cancellationPdfUrl(receipt.id, true)} download>
+            <DownloadIcon />
+            הורדה
+          </a>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The cancellation dialog. Nothing happens without a written reason, a ticked confirmation and the
+ * explicit button; Esc and "חזרה" (the focused default) close it. One cancelToken per opened dialog:
+ * a retry after a lost response returns the cancellation already made instead of failing or repeating.
+ */
+function CancelDialog({
+  open,
+  receipt,
+  blocked,
+  onClose,
+  onCancelled,
+}: {
+  open: boolean;
+  receipt: Receipt;
+  blocked: boolean;
+  onClose: () => void;
+  onCancelled: (receipt: Receipt, replayed: boolean) => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const backRef = useRef<HTMLButtonElement>(null);
+  const ids = { reason: useId(), confirm: useId(), error: useId() };
+  const [token, setToken] = useState(() => crypto.randomUUID());
+  const [reason, setReason] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [responseLost, setResponseLost] = useState(false);
+  const sending = useRef(false);
+
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) {
+      // A fresh dialog every time: new token, empty reason, nothing ticked, the safe button focused.
+      setToken(crypto.randomUUID());
+      setReason("");
+      setConfirmed(false);
+      setError(null);
+      setResponseLost(false);
+      d.showModal();
+      requestAnimationFrame(() => backRef.current?.focus());
+    }
+    if (!open && d.open) d.close();
+  }, [open]);
+
+  const hours = receipt.workEntries;
+  const hoursMinutes = hours.reduce((sum, l) => sum + l.minutes, 0);
+  const ready = reason.trim().length > 0 && confirmed && !busy && !blocked;
+
+  async function submit() {
+    if (!ready || sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const { receipt: updated, replayed } = await api.cancelReceipt(receipt.id, { cancelToken: token, reason: reason.trim() });
+      onCancelled(updated, replayed);
+    } catch (err) {
+      const e = err as ApiFailure;
+      if (e.status === 0) {
+        setResponseLost(true);
+        setError("לא התקבלה תשובה מהשרת, ולכן לא ידוע אם הקבלה בוטלה. אפשר ללחוץ שוב: אם היא כבר בוטלה, יוצג הביטול הקיים ולא יירשם ביטול נוסף.");
+      } else {
+        setError(e.body?.fields?.reason ?? e.message);
+      }
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={ref}
+      className="dialog dialog-wide rp-cancel-dialog"
+      onCancel={(e) => (e.preventDefault(), !busy && onClose())}
+      aria-labelledby="cancel-title"
+      aria-describedby={error ? ids.error : undefined}
+    >
+      <div className="dialog-body">
+        <h2 id="cancel-title">
+          לבטל את קבלה <bdi>{receipt.number}</bdi>?
+        </h2>
+        <div className="issue-summary">
+          <div className="issue-amount">
+            <bdi dir="ltr">{formatMoney(receipt.amountAgorot)}</bdi>
+          </div>
+          <div className="issue-customer">
+            <bdi>{receipt.customerName}</bdi> · תשלום מ־<bdi>{formatDate(receipt.paymentDate)}</bdi>
+          </div>
+        </div>
+
+        <ul className="rp-cancel-facts">
+          <li>
+            <strong>הקבלה המקורית נשארת שמורה.</strong> הרשומה וקובץ ה־PDF שלה לא ייערכו ולא יימחקו, ואפשר יהיה להמשיך לפתוח ולהוריד אותם.
+          </li>
+          <li>
+            <strong>
+              המספר <bdi>{receipt.number}</bdi> נשאר תפוס.
+            </strong>{" "}
+            הוא לא ישוחרר ולא ישמש לקבלה אחרת. תיקון נעשה בהפקת קבלה חדשה, עם מספר חדש.
+          </li>
+          <li>
+            <strong>תיווצר הודעת ביטול נפרדת</strong> (PDF עם סימון „מבוטל”, תאריך הביטול והסיבה), ותישמר ליד הקבלה המקורית.
+          </li>
+          <li>
+            <strong>הקבלה תוצג כמבוטלת</strong> בארכיון ובעמוד הלקוח, ולא תיספר בהכנסות.
+          </li>
+          {hours.length > 0 && (
+            <li>
+              <strong>
+                {hours.length === 1 ? "רישום שעות אחד" : `${hours.length} רישומי שעות`} (<bdi>{formatHours(hoursMinutes)}</bdi> ש׳)
+              </strong>{" "}
+              שחויבו בקבלה הזו ישוחררו ויהיו זמינים לחיוב בקבלה אחרת.
+            </li>
+          )}
+          <li>
+            <strong>הפעולה סופית.</strong> אי אפשר „לבטל את הביטול”; אם הקבלה כבר דווחה (למשל בדוח תקופתי), כדאי להתייעץ עם רואה החשבון לפני
+            הביטול.
+          </li>
+        </ul>
+
+        <div className="field">
+          <label htmlFor={ids.reason}>
+            סיבת הביטול<span className="required"> *</span>
+          </label>
+          <textarea
+            id={ids.reason}
+            className="input nr-textarea"
+            rows={2}
+            maxLength={MAX_REASON_LENGTH}
+            placeholder="למשל: טעות בסכום, הופקה ללקוח הלא נכון, התשלום הוחזר"
+            value={reason}
+            disabled={busy}
+            onChange={(e) => (setReason(e.target.value), setError(null))}
+          />
+          <span className="nr-note">נשמרת לצמיתות ומודפסת בהודעת הביטול.</span>
+        </div>
+
+        <label className="rp-cancel-confirm">
+          <input id={ids.confirm} type="checkbox" checked={confirmed} disabled={busy} onChange={(e) => setConfirmed(e.target.checked)} />
+          <span>
+            אני מבין/ה שהביטול סופי, שהקבלה המקורית נשארת שמורה ושמספר <bdi>{receipt.number}</bdi> לא ישמש שוב
+          </span>
+        </label>
+
+        {blocked && (
+          <div className="notice notice-error" role="alert">
+            ביטול קבלות חסום כרגע כי הנתונים אינם עקביים. יש לשחזר אותם לפי ההנחיות בעמוד „שלמות הנתונים”.
+          </div>
+        )}
+        {error && (
+          <div id={ids.error} className={responseLost ? "notice notice-warning" : "notice notice-error"} role="alert">
+            {error}
+          </div>
+        )}
+      </div>
+      <div className="card-footer">
+        <button ref={backRef} type="button" className="btn btn-primary" onClick={onClose} disabled={busy}>
+          חזרה בלי לבטל
+        </button>
+        <button type="button" className="btn btn-danger" onClick={() => void submit()} disabled={!ready}>
+          {busy ? "מבטל…" : responseLost ? "לנסות שוב לבטל" : "ביטול הקבלה לצמיתות"}
+        </button>
+      </div>
+    </dialog>
   );
 }
 
@@ -170,11 +434,11 @@ function BilledHours({ receipt }: { receipt: Receipt }) {
   return (
     <section className="card nr-hours-card" aria-labelledby="billed-hours-title">
       <div className="card-header">
-        <h2 id="billed-hours-title">שעות שחויבו בקבלה זו</h2>
+        <h2 id="billed-hours-title">{receipt.status === "cancelled" ? "שעות שחויבו בקבלה זו (שוחררו)" : "שעות שחויבו בקבלה זו"}</h2>
         <p>
           {lines.length} רישומים · <bdi>{formatHours(minutes)}</bdi> שעות · <bdi dir="ltr">{formatMoney(value)}</bdi>
           {value !== receipt.amountAgorot && <> · סכום הקבלה שונה משווי השעות</>}
-          {receipt.status === "cancelled" && <> · הקבלה בוטלה, ולכן השעות חופשיות לחיוב מחדש</>}
+          {receipt.status === "cancelled" && <> · הקבלה בוטלה, ולכן הרישומים חופשיים לחיוב בקבלה אחרת</>}
         </p>
       </div>
       <div className="card-body">

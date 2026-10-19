@@ -16,8 +16,11 @@ export const RECEIPT_TEMPLATE_VERSION = 2;
 /**
  * draft: a preview. Number 000000, "(טיוטה)", a watermark and a footer notice on every page; never stored.
  * original: the one מקור, rendered once at issue (Step 5).
+ * cancelled: the cancellation document (Step 8): the receipt as issued, titled "(מבוטלת)", with a
+ *   "מבוטל" watermark, the cancellation date and reason under the header, and a footer notice. It is a
+ *   separate document; the original is never re-rendered or changed.
  */
-export type ReceiptVariant = "draft" | "original";
+export type ReceiptVariant = "draft" | "original" | "cancelled";
 
 export interface ReceiptImage {
   mime: "image/png" | "image/jpeg" | "image/svg+xml";
@@ -51,6 +54,8 @@ export interface ReceiptDocument {
   description: string | null;
   logo: ReceiptImage | null;
   signature: ReceiptImage | null;
+  /** Required for the cancelled variant, forbidden otherwise: the cancellation date ('YYYY-MM-DD') and reason. */
+  cancellation?: { date: string; reason: string } | null;
 }
 
 /** Page geometry in pt. Content box: x 31.2–564.1 (11 mm side margins), like the reference receipts. */
@@ -66,16 +71,17 @@ export const PAGE = {
 
 const DRAFT_NUMBER = "000000";
 const DRAFT_NOTICE = "טיוטה לבדיקה בלבד · אינה קבלה";
+const CANCELLED_NOTICE = "הודעת ביטול · הקבלה המקורית נשמרת ללא שינוי";
 
 export function receiptNumberText(doc: ReceiptDocument): string {
   return doc.variant === "draft" ? DRAFT_NUMBER : String(doc.number);
 }
 
 export function copyLabel(doc: ReceiptDocument): string {
-  return doc.variant === "draft" ? "טיוטה" : "מקור";
+  return doc.variant === "draft" ? "טיוטה" : doc.variant === "cancelled" ? "מבוטלת" : "מקור";
 }
 
-/** "קבלה 800005 (מקור)" / "קבלה 000000 (טיוטה)". Also the PDF title. */
+/** "קבלה 800005 (מקור)" / "קבלה 000000 (טיוטה)" / "קבלה 800005 (מבוטלת)". Also the PDF title. */
 export function receiptTitle(doc: ReceiptDocument): string {
   return `קבלה ${receiptNumberText(doc)} (${copyLabel(doc)})`;
 }
@@ -87,8 +93,14 @@ export function receiptTotals(doc: ReceiptDocument): { totalAgorot: number; gros
 
 function assertValid(doc: ReceiptDocument): void {
   const isAgorot = (n: number, min: number) => Number.isSafeInteger(n) && n >= min;
-  if (doc.variant === "original" && !(doc.number && Number.isSafeInteger(doc.number) && doc.number > 0)) {
+  if (doc.variant !== "draft" && !(doc.number && Number.isSafeInteger(doc.number) && doc.number > 0)) {
     throw new Error("receipt template: an original needs a receipt number");
+  }
+  if (doc.variant === "cancelled") {
+    const c = doc.cancellation;
+    if (!c || !c.reason.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(c.date)) throw new Error("receipt template: a cancellation needs a date and a reason");
+  } else if (doc.cancellation) {
+    throw new Error("receipt template: only the cancelled variant carries a cancellation");
   }
   if (doc.payments.length === 0) throw new Error("receipt template: at least one payment is required");
   if (!doc.payments.every((p) => isAgorot(p.amountAgorot, 1))) throw new Error("receipt template: invalid amount");
@@ -177,6 +189,7 @@ bdi { unicode-bidi: isolate; }
 .logo { display: block; height: 64pt; width: 170pt; object-fit: contain; object-position: left top; }
 .title { grid-column: 1 / -1; grid-row: 2; margin: 0; font-size: 24pt; line-height: 30pt; font-weight: 700; }
 .issued { grid-column: 1 / -1; grid-row: 3; margin: 3pt 0 0; }
+.cancelled { grid-column: 1 / -1; grid-row: 4; margin: 8pt 0 0; padding: 6pt 8pt; border: 1.2pt solid #000; font-weight: 700; overflow-wrap: anywhere; }
 .divider { border: 0; border-top: 1.6pt solid #DDE3E8; margin: 28pt 0 18pt; }
 .parties { display: grid; grid-template-columns: 1fr 218pt; column-gap: 20pt; }
 .party { display: grid; grid-template-columns: max-content 1fr; grid-auto-rows: minmax(16pt, auto); margin: 0; align-content: start; }
@@ -295,6 +308,7 @@ ${continuationHeaderCss(doc)}
 <div class="logo-slot">${doc.logo ? `<img class="logo" src="${imgSrc(doc.logo)}" alt="">` : ""}</div>
 <h1 class="title">קבלה ${ltr(receiptNumberText(doc))} (${copyLabel(doc)})</h1>
 <p class="issued">הופק ב: ${ltr(formatDate(doc.issueDate))}</p>
+${doc.variant === "cancelled" && doc.cancellation ? `<p class="cancelled">קבלה זו בוטלה ב: ${ltr(formatDate(doc.cancellation.date))} · סיבת הביטול: ${isoLines(doc.cancellation.reason)}</p>` : ""}
 </header>
 <hr class="divider">
 <section class="parties">
@@ -339,10 +353,10 @@ export function renderReceiptFooter(doc: ReceiptDocument): string {
   font-size: 150pt; line-height: 150pt; font-weight: 400; color: rgba(200, 200, 200, 0.42);
   -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 </style>
-${doc.variant === "draft" ? `<div class="wm" aria-hidden="true">טיוטה</div>` : ""}
+${doc.variant === "draft" ? `<div class="wm" aria-hidden="true">טיוטה</div>` : doc.variant === "cancelled" ? `<div class="wm" aria-hidden="true">מבוטל</div>` : ""}
 <div class="f" dir="rtl" lang="he">
 <span>מסמך ממוחשב</span>
-${doc.variant === "draft" ? `<span class="draft">${esc(DRAFT_NOTICE)}</span>` : ""}
+${doc.variant === "draft" ? `<span class="draft">${esc(DRAFT_NOTICE)}</span>` : doc.variant === "cancelled" ? `<span class="draft">${esc(CANCELLED_NOTICE)}</span>` : ""}
 <span>דף <span class="pageNumber"></span> מתוך <span class="totalPages"></span></span>
 </div>`;
 }

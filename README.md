@@ -31,7 +31,8 @@ Everything lives in `data/`, which is never committed:
 | `assets/` | Logo and signature, stored by content hash |
 | `backups/` | A daily snapshot, plus one before each migration |
 | `tmp/issuing/` | A receipt's PDF while it is being issued; moved into `archive/` after the commit |
-| `quarantine/` | Files of issues interrupted before they committed, moved aside at startup (`NOT-ISSUED_…`). They were never issued; keep them for inspection or delete them |
+| `tmp/cancelling/` | A cancellation document while the receipt is being cancelled; moved into `archive/` (next to the original, `…_cancel.pdf`) after the commit |
+| `quarantine/` | Files of issues or cancellations interrupted before they committed, moved aside at startup (`NOT-ISSUED_…`, `NOT-CANCELLED_…`). They never took effect; keep them for inspection or delete them |
 
 Set `DATA_DIR` to move it elsewhere. **Back up the whole `data/` folder**, and restore `app.db` and `archive/` together: the automatic backups in `backups/` hold the database only.
 

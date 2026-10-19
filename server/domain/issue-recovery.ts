@@ -42,6 +42,9 @@ import { DomainError } from "./errors.js";
 
 export const PENDING_DIR = "tmp/issuing";
 export const pendingPath = (token: string) => `${PENDING_DIR}/${token}.pdf`;
+/** Cancellation documents wait here between the commit of their row and the move into the archive (Step 8). */
+export const CANCEL_PENDING_DIR = "tmp/cancelling";
+export const cancelPendingPath = (token: string) => `${CANCEL_PENDING_DIR}/${token}.pdf`;
 
 const sha256 = (data: Buffer) => crypto.createHash("sha256").update(data).digest("hex");
 
@@ -67,14 +70,15 @@ export function unrecordedArchiveFiles(db: DB, files: FileStore): { path: string
 
 /**
  * Moves a committed receipt's file from tmp/issuing/ into the archive if it is still waiting there and
- * matches the recorded hash. Returns true if it moved it.
+ * matches the recorded hash. Returns true if it moved it. With `pending` given (a cancellation
+ * document waiting in tmp/cancelling/), that file is the one moved.
  */
 export function finalizePending(
   files: FileStore,
-  row: { issue_token: string | null; pdf_path: string; pdf_sha256: string },
+  row: { issue_token?: string | null; pdf_path: string; pdf_sha256: string },
+  pending: string | null = row.issue_token ? pendingPath(row.issue_token) : null,
 ): boolean {
-  if (!row.issue_token || files.exists(row.pdf_path)) return false;
-  const pending = pendingPath(row.issue_token);
+  if (!pending || files.exists(row.pdf_path)) return false;
   if (!files.exists(pending) || sha256(files.read(pending)) !== row.pdf_sha256) return false;
   files.moveExclusive(pending, row.pdf_path);
   files.ensureReadOnly(row.pdf_path);
@@ -87,8 +91,8 @@ export interface StartupReport {
   receiptsChecked: number;
   quarantined: string[];
   recovered: string[];
-  /** Every committed original that was missing or changed at startup (re-checked later; see IntegrityMonitor). */
-  problems: { receiptId: number; number: number; path: string; problem: "missing" | "hash_mismatch" }[];
+  /** Every committed original (or cancellation document) that was missing or changed at startup (re-checked later; see IntegrityMonitor). */
+  problems: { receiptId: number; number: number; path: string; problem: "missing" | "hash_mismatch"; document: "original" | "cancellation" }[];
 }
 
 export function recoverAndVerifyArchive(db: DB, files: FileStore, now = new Date()): StartupReport {
@@ -116,6 +120,27 @@ export function recoverAndVerifyArchive(db: DB, files: FileStore, now = new Date
     audit(db, "archive", null, "orphan_quarantined", { from: rel, to: dest });
   }
 
+  // The same for cancellation documents (Step 8): a committed cancellation whose document is still
+  // pending is finished; a pending document with no row is a cancellation that never happened.
+  const byCancelToken = db.prepare("SELECT receipt_id, pdf_path, pdf_sha256 FROM cancellations WHERE cancel_token = ?");
+  for (const rel of files.list(CANCEL_PENDING_DIR)) {
+    const token = rel.slice(CANCEL_PENDING_DIR.length + 1).replace(/\.pdf$/i, "");
+    const row = byCancelToken.get(token) as { receipt_id: number; pdf_path: string; pdf_sha256: string } | undefined;
+    if (row) {
+      if (finalizePending(files, row, rel)) {
+        recovered.push(row.pdf_path);
+        audit(db, "receipt", row.receipt_id, "pending_cancellation_finalized", { from: rel, to: row.pdf_path });
+      } else if (files.exists(row.pdf_path) && sha256(files.read(rel)) === row.pdf_sha256) {
+        files.removeUncommitted(rel);
+      }
+      continue;
+    }
+    const dest = `quarantine/NOT-CANCELLED_${stamp}_${rel.slice(CANCEL_PENDING_DIR.length + 1)}`;
+    files.moveExclusive(rel, dest);
+    quarantined.push(dest);
+    audit(db, "archive", null, "orphan_quarantined", { from: rel, to: dest });
+  }
+
   const problems: StartupReport["problems"] = [];
   const rows = db.prepare("SELECT id, number, pdf_path, pdf_sha256 FROM receipts ORDER BY id").all() as {
     id: number;
@@ -126,10 +151,21 @@ export function recoverAndVerifyArchive(db: DB, files: FileStore, now = new Date
   for (const r of rows) {
     const problem = checkOriginal(files, r);
     if (problem) {
-      problems.push({ receiptId: r.id, number: r.number, path: r.pdf_path, problem });
+      problems.push({ receiptId: r.id, number: r.number, path: r.pdf_path, problem, document: "original" });
       continue;
     }
     files.ensureReadOnly(r.pdf_path);
+  }
+  const cancellations = db
+    .prepare("SELECT c.receipt_id, r.number, c.pdf_path, c.pdf_sha256 FROM cancellations c JOIN receipts r ON r.id = c.receipt_id ORDER BY c.id")
+    .all() as { receipt_id: number; number: number; pdf_path: string; pdf_sha256: string }[];
+  for (const c of cancellations) {
+    const problem = checkOriginal(files, c);
+    if (problem) {
+      problems.push({ receiptId: c.receipt_id, number: c.number, path: c.pdf_path, problem, document: "cancellation" });
+      continue;
+    }
+    files.ensureReadOnly(c.pdf_path);
   }
 
   return { checkedAt: now.toISOString(), receiptsChecked: rows.length, quarantined, recovered, problems };
@@ -212,9 +248,9 @@ export class IntegrityMonitor {
     // Problems the startup pass found, as they stand now: a restored file clears its entry.
     const problems: OriginalProblem[] = [];
     for (const p of this.startup.problems) {
-      const row = this.db.prepare("SELECT pdf_path, pdf_sha256 FROM receipts WHERE id = ?").get(p.receiptId) as
-        | { pdf_path: string; pdf_sha256: string }
-        | undefined;
+      const row = this.db
+        .prepare(p.document === "cancellation" ? "SELECT pdf_path, pdf_sha256 FROM cancellations WHERE receipt_id = ?" : "SELECT pdf_path, pdf_sha256 FROM receipts WHERE id = ?")
+        .get(p.receiptId) as { pdf_path: string; pdf_sha256: string } | undefined;
       if (!row) continue;
       const problem = checkOriginal(this.files, row);
       if (!problem) continue;
@@ -225,7 +261,10 @@ export class IntegrityMonitor {
         number: p.number,
         path: row.pdf_path,
         problem,
-        acknowledged: acknowledged((r) => r.kind === kind && r.receipt_id === p.receiptId && (kind === "missing_original" || r.sha256 === currentHash)),
+        document: p.document,
+        acknowledged: acknowledged(
+          (r) => r.kind === kind && r.receipt_id === p.receiptId && r.path === row.pdf_path && (kind === "missing_original" || r.sha256 === currentHash),
+        ),
       });
     }
 
@@ -262,9 +301,16 @@ export class IntegrityMonitor {
           : `למספרים ${numberList(missingNumbers)} אין רשומה במסד הנתונים ואין קובץ בארכיון: גם הרשומות וגם קובצי המקור של הקבלות האלה חסרים.`,
       );
     }
-    if (pendingProblems.length) {
+    const originalProblems = pendingProblems.filter((p) => p.document !== "cancellation");
+    const cancellationProblems = pendingProblems.filter((p) => p.document === "cancellation");
+    if (originalProblems.length) {
       blockReasons.push(
-        `קובץ המקור של ${pendingProblems.length === 1 ? "קבלה אחת" : `${pendingProblems.length} קבלות`} חסר או שונה מהקובץ שנשמר בהפקה (${numbersPhrase(pendingProblems.map((p) => p.number))}). ההורדה שלהן חסומה.`,
+        `קובץ המקור של ${originalProblems.length === 1 ? "קבלה אחת" : `${originalProblems.length} קבלות`} חסר או שונה מהקובץ שנשמר בהפקה (${numbersPhrase(originalProblems.map((p) => p.number))}). ההורדה שלהן חסומה.`,
+      );
+    }
+    if (cancellationProblems.length) {
+      blockReasons.push(
+        `מסמך הביטול של ${cancellationProblems.length === 1 ? "קבלה אחת" : `${cancellationProblems.length} קבלות`} חסר או שונה מהקובץ שנשמר בביטול (${numbersPhrase(cancellationProblems.map((p) => p.number))}). ההורדה שלו חסומה; הקבלה המקורית עצמה לא נפגעה.`,
       );
     }
 

@@ -341,7 +341,10 @@ function ProblemsCard({ integrity }: { integrity: IntegrityReport }) {
                 <td className="num">
                   <Link to={`/receipts/${p.receiptId}`}>{p.number}</Link>
                 </td>
-                <td>{PROBLEM_LABEL[p.problem]}</td>
+                <td>
+                  {PROBLEM_LABEL[p.problem]}
+                  {p.document === "cancellation" && <span className="muted"> · הודעת הביטול</span>}
+                </td>
                 <td>
                   <span className="ig-path">{p.path}</span>
                 </td>

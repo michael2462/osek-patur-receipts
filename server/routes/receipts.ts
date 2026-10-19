@@ -14,6 +14,7 @@ import {
   readReceiptPdf,
 } from "../domain/receipts.js";
 import { DomainError } from "../domain/errors.js";
+import { cancelReceipt, readCancellationPdf } from "../domain/cancellations.js";
 import { hoursDraft, parseIdList } from "../domain/hours-billing.js";
 import { getReceiptArchive, parseArchiveQuery } from "../domain/receipt-archive.js";
 import type { IntegrityMonitor } from "../domain/issue-recovery.js";
@@ -103,6 +104,24 @@ export function receiptRoutes(
     const kind = req.query.download === "1" ? "attachment" : "inline";
     return reply
       .headers(pdfHeaders(`${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(receipt.pdfFileName)}`))
+      .header("Cache-Control", "private, no-cache")
+      .send(data);
+  });
+
+  // Cancellation (Step 8): one append-only record and a separate document; the original is untouched.
+  // 201 for a new cancellation; 200 when the same cancelToken already cancelled it (nothing new happens).
+  app.post<IdParams>("/api/receipts/:id/cancel", async (req, reply) => {
+    const result = await cancelReceipt(deps, parseId(req.params.id), req.body);
+    return reply.code(result.replayed ? 200 : 201).send(result);
+  });
+
+  // The stored cancellation document, verified against its hash; never re-rendered.
+  app.get<IdParams & { Querystring: { download?: string } }>("/api/receipts/:id/cancellation.pdf", async (req, reply) => {
+    const { data, receipt, fileName } = readCancellationPdf(db, files, parseId(req.params.id));
+    const ascii = `receipt-${receipt.number}-cancelled.pdf`;
+    const kind = req.query.download === "1" ? "attachment" : "inline";
+    return reply
+      .headers(pdfHeaders(`${kind}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(fileName)}`))
       .header("Cache-Control", "private, no-cache")
       .send(data);
   });

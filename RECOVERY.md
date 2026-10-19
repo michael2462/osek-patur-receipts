@@ -13,7 +13,7 @@ Everything lives in `data/` (or `DATA_DIR`):
 | `archive/YYYY/MM/<number>_<customer>.pdf` | The original PDF of every issued receipt, written once, read-only | **No** (a receipt is never re-rendered, I11) |
 | `assets/` | Logo and signature, by content hash | Only by uploading the same images again |
 | `backups/app-YYYY-MM-DD.db` | A snapshot of `app.db` taken at the first start of each day, plus one before every migration | Automatic |
-| `tmp/issuing/`, `quarantine/` | Working files of interrupted issues (see §5) | Not needed |
+| `tmp/issuing/`, `tmp/cancelling/`, `quarantine/` | Working files of interrupted issues and cancellations (see §5) | Not needed |
 
 `app.db` and `archive/` describe the same receipts from two sides: every row has the path and SHA-256 of
 its PDF, and every receipt-shaped file in the archive must belong to a row. **They must always be
@@ -146,6 +146,21 @@ Issuing writes the PDF to `tmp/issuing/<token>.pdf` inside the database transact
 - a pending file whose row committed (crash before the move) is moved into the archive after a hash check.
 
 No action is needed; the banner reports what happened.
+
+### 5.1 Interrupted cancellations
+
+Cancelling a receipt (Step 8) works the same way with its own document: the cancellation row is
+committed together with `tmp/cancelling/<token>.pdf`, and the file is then moved next to the original
+as `…_cancel.pdf`. At startup:
+
+- a file in `tmp/cancelling/` whose cancellation row exists is moved into the archive (the receipt *is*
+  cancelled; only the move was interrupted);
+- a file with no row goes to `quarantine/NOT-CANCELLED_<timestamp>_<token>.pdf`: the cancellation never
+  happened and the receipt is still issued.
+
+A missing or changed cancellation document is reported like a missing or changed original (the
+"שלמות הנתונים" page says "הודעת הביטול" next to it) and blocks only that document's download; the
+original receipt is never touched by a cancellation, so it stays available.
 
 ## 6. Checklist before contacting anyone about a gap
 
