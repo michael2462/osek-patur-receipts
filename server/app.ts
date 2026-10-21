@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
 import type { DB } from "./db/connection.js";
 import type { FileStore } from "./storage/file-store.js";
@@ -10,6 +11,8 @@ import { workEntryRoutes } from "./routes/work-entries.js";
 import { receiptRoutes } from "./routes/receipts.js";
 import { integrityRoutes } from "./routes/integrity.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
+import { backupRoutes } from "./routes/backups.js";
+import { importRoutes } from "./routes/imports.js";
 import { IntegrityMonitor } from "./domain/issue-recovery.js";
 import { loadConfig } from "./config.js";
 import { ChromePdfRenderer, findBrowserExecutable, type PdfRenderer } from "./pdf/renderer.js";
@@ -23,6 +26,32 @@ export interface AppDeps {
   demo?: boolean;
   /** Where the automatic database backups live; scanned for a backup newer than the live database. */
   backupsDir?: string;
+  /** The data directory itself: full backups copy it (database, archive, assets). */
+  dataDir?: string;
+  /**
+   * Desktop app: every request must carry this per-launch secret in the session cookie, which only the
+   * app's own window has. Other local programs and web pages that find the port get 401.
+   */
+  accessToken?: string;
+  /** Desktop app: shown in the UI (where the data lives, app version). */
+  desktop?: { dataDir: string; version: string };
+}
+
+export const SESSION_COOKIE = "receipt_app_session";
+
+function cookieValue(header: string | undefined, name: string): string | null {
+  for (const part of (header ?? "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return null;
+}
+
+function sameSecret(given: string | null, expected: string): boolean {
+  if (given === null) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 const LOCAL_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -49,6 +78,9 @@ export function buildApp({
   pdf = new ChromePdfRenderer(findBrowserExecutable(loadConfig().chromePath)),
   demo = false,
   backupsDir,
+  dataDir,
+  accessToken,
+  desktop,
 }: AppDeps): FastifyInstance {
   const app = Fastify({ logger: false });
   app.addHook("onClose", () => pdf.close());
@@ -63,6 +95,9 @@ export function buildApp({
     const origin = req.headers.origin;
     if (req.method !== "GET" && req.method !== "HEAD" && origin !== undefined && !isLocalOrigin(origin)) {
       return reply.code(403).send({ error: "cross_site", message: "בקשה מאתר אחר נדחתה." });
+    }
+    if (accessToken !== undefined && !sameSecret(cookieValue(req.headers.cookie, SESSION_COOKIE), accessToken)) {
+      return reply.code(401).send({ error: "unauthorized", message: "הגישה מותרת רק מחלון האפליקציה." });
     }
   });
   app.addHook("onSend", async (_req, reply) => {
@@ -113,6 +148,7 @@ export function buildApp({
   app.get("/api/health", async () => ({
     ok: true,
     demo,
+    desktop: desktop ?? null,
     schemaVersion: currentVersion(db),
     nextReceiptNumber: getNextReceiptNumber(db),
     integrity: integrity.current(),
@@ -124,6 +160,8 @@ export function buildApp({
   receiptRoutes(app, { db, files, pdf, integrity });
   integrityRoutes(app, { db, integrity });
   dashboardRoutes(app, { db });
+  backupRoutes(app, { db, dataDir, backupsDir, desktop });
+  importRoutes(app, { db, files, integrity });
 
   return app;
 }

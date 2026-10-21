@@ -765,7 +765,7 @@ export function NewReceiptPage() {
               </button>
             </div>
             <p className="nr-sum-foot">
-              טיוטה בלשונית חדשה · אינה צורכת מספר.
+              הטיוטה נפתחת בחלון נפרד · אינה צורכת מספר.
               {previewUrl && (
                 <>
                   {" "}

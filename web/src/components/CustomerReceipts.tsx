@@ -41,8 +41,8 @@ export function CustomerReceipts({ customer }: { customer: Customer }) {
                 הכנסות: <strong><bdi dir="ltr">{formatMoney(t.incomeAgorot)}</bdi></strong>
               </span>
               <span>{countedReceiptsLabel(t.countedCount)}</span>
-              {t.cancelledCount > 0 && <span>{t.cancelledCount} מבוטלות (לא נספרות)</span>}
-              {t.duplicateCount > 0 && <span>{t.duplicateCount} כפולות (לא נספרות)</span>}
+              {t.cancelledCount > 0 && <span>{t.cancelledCount === 1 ? "מבוטלת אחת (לא נספרת)" : `${t.cancelledCount} מבוטלות (לא נספרות)`}</span>}
+              {t.duplicateCount > 0 && <span>{t.duplicateCount === 1 ? "כפולה אחת (לא נספרת)" : `${t.duplicateCount} כפולות (לא נספרות)`}</span>}
               {customer.lastPaymentDate && (
                 <span>
                   תשלום אחרון: <bdi>{formatDate(customer.lastPaymentDate)}</bdi>

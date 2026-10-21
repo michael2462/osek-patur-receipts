@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
-import type { Receipt } from "../../../shared/api-types";
+import type { DuplicateStatus, Receipt } from "../../../shared/api-types";
 import { formatDate, formatDateTime, formatMoney } from "../../../shared/format";
 import { PAYMENT_METHOD_DEFS, paymentDetailSegments } from "../../../shared/payment-methods";
 import { formatHours, monthLabel } from "../../../shared/hours";
@@ -12,10 +12,12 @@ import "./ReceiptPage.css";
 
 const MAX_REASON_LENGTH = 500;
 
+const SOURCE_LABEL = { app: "האפליקציה", ypay: "ypay", yeshinvoice: "YeshInvoice", invoice4u: "Invoice4U" } as const;
+
 export function ReceiptPage() {
   const { id } = useParams();
   const location = useLocation();
-  const state = location.state as { issued?: boolean; replayed?: boolean } | null;
+  const state = location.state as { issued?: boolean; replayed?: boolean; imported?: boolean } | null;
   const integrity = useIntegrity();
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +57,8 @@ export function ReceiptPage() {
   const cancelled = receipt.status === "cancelled";
   // Only receipts this app issued can be cancelled here; imported ones belong to their own system.
   const canCancel = !cancelled && receipt.sourceSystem === "app";
+  const imported = receipt.sourceSystem !== "app";
+  const showDuplicates = imported || receipt.duplicateReviews.length > 0 || receipt.duplicatedBy.length > 0;
 
   return (
     <div className="page">
@@ -64,6 +68,7 @@ export function ReceiptPage() {
           <h1 className="title-row">
             קבלה <bdi>{receipt.number}</bdi>
             <span className={cancelled ? "badge badge-cancelled" : "badge badge-ok"}>{cancelled ? "מבוטלת" : "הופקה"}</span>
+            {imported && <span className="badge">קבלה קודמת · {SOURCE_LABEL[receipt.sourceSystem]}</span>}
           </h1>
           <p>
             <bdi>{receipt.customerName}</bdi> · <bdi dir="ltr">{formatMoney(receipt.amountAgorot)}</bdi> · תויקה ב
@@ -102,6 +107,12 @@ export function ReceiptPage() {
             הקבלה בוטלה ב־<bdi>{formatDate(receipt.cancellation.cancelDate)}</bdi> ולכן אינה נספרת בהכנסות. הקבלה המקורית וקובץ המקור שלה
             נשמרים כפי שהיו, והמספר <bdi>{receipt.number}</bdi> נשאר תפוס ולא ישמש שוב.
           </span>
+        </div>
+      )}
+
+      {state?.imported && (
+        <div className="notice notice-success" role="status">
+          הקבלה נרשמה. קובץ ה-PDF המקורי נשמר בארכיון כפי שהוא ולא ישתנה.
         </div>
       )}
 
@@ -148,13 +159,21 @@ export function ReceiptPage() {
             {receipt.internalNote}
           </Detail>
           <Detail label="סטטוס">{cancelled ? "מבוטלת" : "הופקה"}</Detail>
-          <Detail label="הופקה ב">{receipt.issuedAt ? <bdi>{formatDateTime(receipt.issuedAt)}</bdi> : null}</Detail>
+          {imported ? (
+            <Detail label="מקור">
+              הופקה במערכת <bdi>{SOURCE_LABEL[receipt.sourceSystem]}</bdi> ונרשמה כאן עם הקובץ המקורי
+            </Detail>
+          ) : (
+            <Detail label="הופקה ב">{receipt.issuedAt ? <bdi>{formatDateTime(receipt.issuedAt)}</bdi> : null}</Detail>
+          )}
         </dl>
       </section>
 
       {receipt.cancellation && <CancellationCard receipt={receipt} />}
 
       {receipt.workEntries.length > 0 && <BilledHours receipt={receipt} />}
+
+      {showDuplicates && <DuplicateCard receipt={receipt} onChange={setReceipt} />}
 
       <section className="card">
         <div className="card-body original-file">
@@ -167,7 +186,7 @@ export function ReceiptPage() {
               <bdi dir="ltr">{receipt.pdfFileName}</bdi>
               <span>
                 <span className="nowrap">SHA-256</span> <bdi dir="ltr" title={receipt.pdfSha256}>{receipt.pdfSha256.slice(0, 16)}…</bdi> · ההורדה מחזירה תמיד את
-                הקובץ שנשמר בהפקה, אחרי בדיקת התאמה.
+                הקובץ שנשמר {imported ? "ברישום" : "בהפקה"}, אחרי בדיקת התאמה.
                 {cancelled && " גם אחרי הביטול הקובץ הזה לא השתנה."}
               </span>
             </span>
@@ -503,6 +522,230 @@ function BilledHours({ receipt }: { receipt: Receipt }) {
 }
 
 /** Back to the archive, at the month the receipt is filed under (its payment month, D2). */
+const DUPLICATE_LABEL: Record<DuplicateStatus, string> = {
+  none: "לא סומנה",
+  possible: "כפולה אפשרית",
+  confirmed_duplicate: "כפולה (אושר)",
+  confirmed_distinct: "נפרדת (אושר)",
+};
+
+/**
+ * Duplicate review (D4): the same payment recorded twice (for example in two systems) must count once.
+ * Every decision is appended to a log, the latest one wins, and the receipts themselves never change.
+ */
+function DuplicateCard({ receipt, onChange }: { receipt: Receipt; onChange: (r: Receipt) => void }) {
+  const ids = { other: useId(), note: useId() };
+  const current = receipt.duplicateReviews[0] ?? null;
+  const status: DuplicateStatus = current?.status ?? "none";
+  const [flagging, setFlagging] = useState(false);
+  const [candidates, setCandidates] = useState<{ id: number; label: string }[] | null>(null);
+  const [otherId, setOtherId] = useState<number | null>(null);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const cancelled = receipt.status === "cancelled";
+  // A receipt others point at is the one that counts; it can't itself be flagged against a third one.
+  const canFlag = !cancelled && receipt.duplicatedBy.length === 0 && (status === "none" || status === "confirmed_distinct");
+  const hasActions = !cancelled && (status === "possible" || status === "confirmed_duplicate" || canFlag);
+
+  useEffect(() => {
+    if (!flagging || candidates) return;
+    api
+      .listReceipts()
+      .then((all) =>
+        setCandidates(
+          all
+            .filter((r) => r.id !== receipt.id && r.customerId === receipt.customerId && r.status === "issued")
+            .map((r) => ({
+              id: r.id,
+              label: `קבלה ${r.number} · ${formatDate(r.paymentDate)} · ${formatMoney(r.amountAgorot)}`,
+            })),
+        ),
+      )
+      .catch((e: ApiFailure) => setError(e.message));
+  }, [flagging, candidates, receipt.id, receipt.customerId]);
+
+  async function review(next: DuplicateStatus, duplicateOfId: number | null) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.reviewDuplicate(receipt.id, {
+        status: next,
+        duplicateOfId,
+        note: note.trim() || null,
+      });
+      onChange(await api.getReceipt(receipt.id));
+      setFlagging(false);
+      setNote("");
+      setOtherId(null);
+    } catch (err) {
+      const f = err as ApiFailure;
+      setError(f.body?.fields?.duplicateOfId ?? f.body?.fields?.note ?? f.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const other = current?.duplicateOfId ? (
+    <Link to={`/receipts/${current.duplicateOfId}`}>
+      קבלה <bdi>{current.duplicateOfNumber}</bdi>
+    </Link>
+  ) : null;
+
+  return (
+    <section className="card" aria-labelledby="duplicates-title">
+      <div className="card-header">
+        <h2 id="duplicates-title">בדיקת כפילות</h2>
+        <p>
+          {status === "none" && "הקבלה לא סומנה ככפולה של קבלה אחרת, ונספרת בהכנסות."}
+          {status === "possible" && (
+            <>
+              סומנה ככפולה אפשרית של {other}. עד להחלטה היא אינה נספרת בהכנסות, ו{other} נספרת במקומה.
+            </>
+          )}
+          {status === "confirmed_duplicate" && (
+            <>
+              אושרה ככפולה של {other}, ולכן אינה נספרת בהכנסות. {other} נספרת.
+            </>
+          )}
+          {status === "confirmed_distinct" && "נבדקה ואושרה כקבלה נפרדת, ונספרת בהכנסות."}
+        </p>
+      </div>
+      <div className="card-body rp-dup">
+        {receipt.duplicatedBy.length > 0 && (
+          <p className="rp-dup-by">
+            קבלות שסומנו ככפולות של זו (הן אינן נספרות; זו נספרת):{" "}
+            {receipt.duplicatedBy.map((d, i) => (
+              <span key={d.id}>
+                {i > 0 && ", "}
+                <Link to={`/receipts/${d.id}`}>
+                  <bdi>{d.number}</bdi>
+                </Link>{" "}
+                <span className="muted">({DUPLICATE_LABEL[d.status]})</span>
+              </span>
+            ))}
+          </p>
+        )}
+
+        {flagging && (
+          <div className="form-grid">
+            <div className="field">
+              <label htmlFor={ids.other}>הקבלה שזו כפולה שלה (זו שתיספר)</label>
+              <select
+                id={ids.other}
+                className="input"
+                value={otherId ?? ""}
+                disabled={!candidates}
+                onChange={(e) => (setOtherId(e.target.value ? Number(e.target.value) : null), setError(null))}
+              >
+                <option value="">{candidates ? (candidates.length ? "בחירת קבלה…" : "אין ללקוח קבלות אחרות") : "טוען…"}</option>
+                {candidates?.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor={ids.note}>הערה</label>
+              <input id={ids.note} className="input" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+            </div>
+          </div>
+        )}
+        {!flagging && status === "possible" && (
+          <div className="field">
+            <label htmlFor={ids.note}>הערה להחלטה (רשות)</label>
+            <input id={ids.note} className="input" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+          </div>
+        )}
+
+        {error && (
+          <div className="notice notice-error" role="alert">
+            {error}
+          </div>
+        )}
+
+        {receipt.duplicateReviews.length > 0 && (
+          <details className="rp-dup-log">
+            <summary>היסטוריית הבדיקה ({receipt.duplicateReviews.length})</summary>
+            <ul>
+              {receipt.duplicateReviews.map((r, i) => (
+                <li key={i}>
+                  <bdi>{formatDateTime(r.createdAt)}</bdi> · {DUPLICATE_LABEL[r.status]}
+                  {r.duplicateOfNumber !== null && (
+                    <>
+                      {" "}
+                      של קבלה <bdi>{r.duplicateOfNumber}</bdi>
+                    </>
+                  )}
+                  {r.note && (
+                    <>
+                      {" "}
+                      · <bdi>{r.note}</bdi>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+      {hasActions && (
+        <div className="card-footer">
+          {status === "possible" && (
+            <>
+              <button type="button" className="btn" disabled={busy} onClick={() => void review("confirmed_distinct", null)}>
+                אלה שתי קבלות נפרדות
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={() => void review("confirmed_duplicate", current!.duplicateOfId)}
+              >
+                אישור: זו כפולה
+              </button>
+            </>
+          )}
+          {status === "confirmed_duplicate" && (
+            <button type="button" className="btn" disabled={busy} onClick={() => void review("confirmed_distinct", null)}>
+              שינוי ההחלטה: קבלה נפרדת
+            </button>
+          )}
+          {canFlag && !flagging && (
+            <button type="button" className="btn" onClick={() => setFlagging(true)}>
+              סימון ככפולה…
+            </button>
+          )}
+          {flagging && (
+            <>
+              <button
+                type="button"
+                className="btn btn-ghost footer-start"
+                disabled={busy}
+                onClick={() => (setFlagging(false), setError(null))}
+              >
+                ביטול
+              </button>
+              <button type="button" className="btn" disabled={busy || !otherId} onClick={() => void review("possible", otherId)}>
+                כפולה אפשרית
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || !otherId}
+                onClick={() => void review("confirmed_duplicate", otherId)}
+              >
+                אישור: זו כפולה
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Breadcrumb({ month }: { month?: string }) {
   return (
     <nav aria-label="מיקום" className="breadcrumb">

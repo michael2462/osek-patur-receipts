@@ -6,6 +6,7 @@ import { formatHours, monthLabel } from "../../../shared/hours";
 import { api, ApiFailure } from "../api";
 import { ClockIcon, PlusIcon, ReceiptIcon } from "../components/icons";
 import { StatusBadge, countedReceiptsLabel, receiptCountLabel } from "../components/ArchiveTable";
+import { useSettings } from "../settings-context";
 import "./DashboardPage.css";
 
 const longDate = new Intl.DateTimeFormat("he-IL", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
@@ -91,6 +92,8 @@ function QuickActions() {
 }
 
 function Welcome() {
+  const { settings } = useSettings();
+  const setupNeeded = settings !== null && settings.missing.length > 0;
   return (
     <div className="card dash-welcome">
       <div className="card-body">
@@ -100,6 +103,14 @@ function Welcome() {
           שיירשמו שעות עבודה.
         </p>
         <ul className="dash-welcome-list">
+          {setupNeeded && (
+            <li>
+              <Link to="/settings">השלמת פרטי העסק</Link> (שם, מספר עוסק, אימייל), שמודפסים בכל קבלה. בלעדיהם אי אפשר להפיק קבלות.
+            </li>
+          )}
+          <li>
+            <Link to="/customers">הוספת לקוחות</Link> עם תעריף שעתי, כדי שהשווי של השעות יחושב אוטומטית.
+          </li>
           <li>
             <Link to="/receipts/new">יצירת קבלה</Link> על תשלום שהתקבל.
           </li>
@@ -107,7 +118,7 @@ function Welcome() {
             <Link to="/hours">רישום שעות</Link> שנעבדו, כדי לעקוב אחרי מה שעוד לא נכלל בקבלה.
           </li>
           <li>
-            <Link to="/customers">הוספת לקוחות</Link> עם תעריף שעתי, כדי שהשווי של השעות יחושב אוטומטית.
+            <Link to="/receipts/import">רישום קבלות קודמות</Link> שהופקו במערכת אחרת, כדי שהארכיון והסיכומים יכללו אותן.
           </li>
         </ul>
       </div>

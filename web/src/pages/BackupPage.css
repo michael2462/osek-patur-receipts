@@ -1,0 +1,51 @@
+/* Data & backup page. Tables, paths and figures come from IntegrityPage.css. */
+
+.bk-location {
+  display: grid;
+  gap: var(--s-16);
+}
+
+.bk-path {
+  padding: var(--s-8) var(--s-12);
+  border-radius: var(--r-10);
+  background: var(--surface-muted);
+}
+
+.bk-integrity {
+  font-size: var(--fs-14);
+  padding-top: var(--s-4);
+}
+
+.bk-ok {
+  color: var(--success);
+}
+
+.bk-bad {
+  color: var(--danger);
+}
+
+.bk-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s-16);
+  white-space: nowrap;
+}
+
+.bk-check-row td {
+  padding-top: 0;
+  font-size: var(--fs-13);
+}
+
+.bk-table tbody tr:has(+ .bk-check-row) td {
+  border-bottom: 0;
+}
+
+.bk-note {
+  margin: var(--s-16) 0 0;
+  font-size: var(--fs-13);
+}
+
+.bk-result-path {
+  margin-top: var(--s-4);
+  text-align: left;
+}

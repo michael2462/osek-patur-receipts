@@ -7,25 +7,40 @@ import type { PdfRenderer } from "../../server/pdf/renderer.js";
 import { freshDb } from "./db.js";
 
 /** A full app instance over an in-memory DB and a throwaway data directory. */
-export function testApp(options: { pdf?: PdfRenderer } = {}) {
+export function testApp(options: { pdf?: PdfRenderer; accessToken?: string; desktop?: { dataDir: string; version: string } } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "receipt-app-test-"));
   const db = freshDb();
   const files = new LocalFileStore(dataDir);
-  const app = buildApp({ db, files, pdf: options.pdf, backupsDir: path.join(dataDir, "backups") });
+  const app = buildApp({
+    db,
+    files,
+    pdf: options.pdf,
+    backupsDir: path.join(dataDir, "backups"),
+    dataDir,
+    accessToken: options.accessToken,
+    desktop: options.desktop,
+  });
   const cleanup = async () => {
     await app.close();
     db.close();
-    // Stored files are read-only by design; make them writable, then delete them one by one with
-    // unlinkSync: Node 24's fs.rmSync silently skips non-ASCII (Hebrew) names on Windows.
-    for (const f of fs.readdirSync(dataDir, { recursive: true, withFileTypes: true })) {
-      if (!f.isFile()) continue;
-      const file = path.join(f.parentPath, f.name);
-      fs.chmodSync(file, 0o666);
-      fs.unlinkSync(file);
-    }
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    removeDir(dataDir);
   };
   return { app, db, files, dataDir, cleanup };
+}
+
+/**
+ * Deletes a test directory. Stored files are read-only by design; make them writable, then delete them
+ * one by one with unlinkSync: Node 24's fs.rmSync silently skips non-ASCII (Hebrew) names on Windows.
+ */
+export function removeDir(dir: string): void {
+  if (!fs.existsSync(dir)) return;
+  for (const f of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    if (!f.isFile()) continue;
+    const file = path.join(f.parentPath, f.name);
+    fs.chmodSync(file, 0o666);
+    fs.unlinkSync(file);
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
 }
 
 /** A valid Israeli ID checksum that isn't anyone's real number. */

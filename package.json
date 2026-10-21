@@ -1,6 +1,6 @@
 {
   "name": "receipt-app",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Personal receipts, customers and work hours for an Israeli Osek Patur. Local-first.",
@@ -16,7 +16,12 @@
     "typecheck": "tsc --noEmit",
     "pdf:samples": "tsx tests/render-samples.ts",
     "demo": "cross-env NODE_ENV=production APP_MODE=demo DATA_DIR=../receipt-app-demo-data PORT=4400 tsx server/index.ts",
-    "demo:recovery": "tsx scripts/recovery-demo.ts"
+    "demo:recovery": "tsx scripts/recovery-demo.ts",
+    "desktop:stage": "tsx scripts/build-desktop.ts --stage-only",
+    "desktop:dev": "npm run desktop:stage && node scripts/electron.mjs",
+    "desktop:build": "tsx scripts/build-desktop.ts",
+    "desktop:migrate": "tsx scripts/migrate-to-desktop.ts",
+    "test:desktop": "vitest run --config vitest.desktop.config.ts"
   },
   "engines": {
     "node": ">=22"
@@ -40,6 +45,9 @@
     "@vitejs/plugin-react": "^6.1.2",
     "concurrently": "^10.0.6",
     "cross-env": "^10.1.0",
+    "electron": "44.9.3",
+    "electron-builder": "26.17.0",
+    "esbuild": "0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.3.4",

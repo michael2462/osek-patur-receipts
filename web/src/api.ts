@@ -1,6 +1,12 @@
 import type {
   AcknowledgeInput,
   ApiError,
+  BackupsOverview,
+  BackupSummary,
+  BackupVerification,
+  DuplicateReview,
+  DuplicateReviewInput,
+  ImportReceiptInput,
   ArchiveQuery,
   ReceiptArchive,
   BillingStatusFilter,
@@ -79,6 +85,8 @@ export interface Health {
   demo: boolean;
   nextReceiptNumber: number;
   integrity: IntegrityReport;
+  /** Set when the server runs inside the desktop app. */
+  desktop: { dataDir: string; version: string } | null;
 }
 
 export const api = {
@@ -140,6 +148,15 @@ export const api = {
   /** The prefill for a receipt built from hours: billable lines, problems, totals, suggested description. */
   hoursDraft: (customerId: number, ids: number[]) =>
     request<HoursDraft>("GET", `/api/receipts/hours-draft?customerId=${customerId}&ids=${ids.join(",")}`),
+  /** Records a receipt issued earlier in another system, with its original PDF (Step 10). */
+  importReceipt: (input: ImportReceiptInput) => request<IssueResult>("POST", "/api/receipts/import", input),
+  reviewDuplicate: (id: number, input: DuplicateReviewInput) =>
+    request<DuplicateReview[]>("POST", `/api/receipts/${id}/duplicate-review`, input),
+
+  backups: () => request<BackupsOverview>("GET", "/api/backups"),
+  /** A full backup (database, archive, logo and signature), verified after writing. */
+  createBackup: (target?: string | null) => request<BackupSummary>("POST", "/api/backups", { target: target ?? null }),
+  verifyBackup: (path: string) => request<BackupVerification>("POST", "/api/backups/verify", { path }),
 };
 
 /** The archive query as a query string; unset values are left out so the server applies its defaults. */

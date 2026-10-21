@@ -45,6 +45,9 @@ export const pendingPath = (token: string) => `${PENDING_DIR}/${token}.pdf`;
 /** Cancellation documents wait here between the commit of their row and the move into the archive (Step 8). */
 export const CANCEL_PENDING_DIR = "tmp/cancelling";
 export const cancelPendingPath = (token: string) => `${CANCEL_PENDING_DIR}/${token}.pdf`;
+/** A historical receipt's original PDF waits here, named by its sha256, until its row commits (Step 10). */
+export const IMPORT_PENDING_DIR = "tmp/importing";
+export const importPendingPath = (sha: string) => `${IMPORT_PENDING_DIR}/${sha}.pdf`;
 
 const sha256 = (data: Buffer) => crypto.createHash("sha256").update(data).digest("hex");
 
@@ -76,7 +79,7 @@ export function unrecordedArchiveFiles(db: DB, files: FileStore): { path: string
 export function finalizePending(
   files: FileStore,
   row: { issue_token?: string | null; pdf_path: string; pdf_sha256: string },
-  pending: string | null = row.issue_token ? pendingPath(row.issue_token) : null,
+  pending: string | null = row.issue_token ? pendingPath(row.issue_token) : importPendingPath(row.pdf_sha256),
 ): boolean {
   if (!pending || files.exists(row.pdf_path)) return false;
   if (!files.exists(pending) || sha256(files.read(pending)) !== row.pdf_sha256) return false;
@@ -136,6 +139,27 @@ export function recoverAndVerifyArchive(db: DB, files: FileStore, now = new Date
       continue;
     }
     const dest = `quarantine/NOT-CANCELLED_${stamp}_${rel.slice(CANCEL_PENDING_DIR.length + 1)}`;
+    files.moveExclusive(rel, dest);
+    quarantined.push(dest);
+    audit(db, "archive", null, "orphan_quarantined", { from: rel, to: dest });
+  }
+
+  // Historical receipts (Step 10): a pending original whose row committed is moved into the archive;
+  // one with no row is an import that never happened.
+  const byImportSha = db.prepare("SELECT id, issue_token, pdf_path, pdf_sha256 FROM receipts WHERE issue_token IS NULL AND pdf_sha256 = ?");
+  for (const rel of files.list(IMPORT_PENDING_DIR)) {
+    const sha = rel.slice(IMPORT_PENDING_DIR.length + 1).replace(/\.pdf$/i, "");
+    const row = byImportSha.get(sha) as { id: number; issue_token: null; pdf_path: string; pdf_sha256: string } | undefined;
+    if (row) {
+      if (finalizePending(files, row, rel)) {
+        recovered.push(row.pdf_path);
+        audit(db, "receipt", row.id, "pending_import_finalized", { from: rel, to: row.pdf_path });
+      } else if (files.exists(row.pdf_path) && sha256(files.read(rel)) === row.pdf_sha256) {
+        files.removeUncommitted(rel);
+      }
+      continue;
+    }
+    const dest = `quarantine/NOT-IMPORTED_${stamp}_${rel.slice(IMPORT_PENDING_DIR.length + 1)}`;
     files.moveExclusive(rel, dest);
     quarantined.push(dest);
     audit(db, "archive", null, "orphan_quarantined", { from: rel, to: dest });

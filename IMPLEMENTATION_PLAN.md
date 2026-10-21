@@ -139,7 +139,15 @@ Money is stored as integer agorot. Hours are stored as integer minutes (so 169.5
 - **Local-only server:** requests must be addressed to `localhost`/`127.0.0.1`/`[::1]` (421 otherwise, against DNS rebinding); POST/PUT/DELETE with another site's `Origin` get 403; responses carry `X-Frame-Options: DENY`, and the UI a CSP with `frame-ancestors 'none'`.
 - **Demo mode** refuses the real data directory under any spelling (case, short names, junctions) and any directory with a database it did not create (`DEMO-DATA.txt` marker).
 - **Personal data stays out of git.** Business details start empty and are filled in on the Settings page. Research documents, receipt examples, `data/` and `.env` are git-ignored.
-- **Historical receipts:** past receipts are imported read-only, with the possible-duplicate flag (D4), so the dashboard and archive start with real history.
+- **Historical receipts and duplicate review (Step 10):** `server/domain/imports.ts`, `POST /api/receipts/import`, `POST /api/receipts/:id/duplicate-review`, `web/src/pages/ImportReceiptPage.tsx` (**רישום קבלה קודמת**, from the receipts page), the duplicate card on the receipt page.
+  - A receipt issued in ypay, YeshInvoice or Invoice4U is recorded with its original PDF, stored byte for byte (read-only, SHA-256, never re-rendered) and filed by payment month; ypay numbers share the main series and must be below the app's counter (D1), the other systems keep their own series. Number/issue-date order is kept within the main series (I14); the same file or number can't be recorded twice. Same safety pattern as issuing: `tmp/importing/<sha256>.pdf`, one immediate transaction with an `imported` audit event, then the move (RECOVERY.md §5.2). Recorded receipts can't be cancelled here; they belong to the system that issued them.
+  - Duplicate review (D4, I7): an append-only log per receipt, the latest entry wins. "Possible" and "confirmed duplicate" take the receipt out of income while the other one keeps counting, so the pair counts once; "confirmed distinct" makes both count. A receipt can only be flagged against one that counts (not cancelled, not itself flagged), when recording it or later.
+  - The tooling is complete; recording the actual past receipts is the owner's data entry, from their original PDFs.
+- **Windows desktop app (Step 11):** `desktop/` (Electron main process, preload, Electron PDF renderer, installer script), `server/start.ts`, `scripts/build-desktop.ts`, `electron-builder.config.cjs`. See `RELEASE_PLAN.md` and the README.
+  - The existing server runs in-process on a random 127.0.0.1 port; every request needs the per-launch session cookie (401 otherwise), on top of the Host/Origin checks. The window is sandboxed (context isolation, no Node), may only navigate within the app, opens only the app's own PDFs, and denies every permission; four IPC calls exist, all validated. Fuses: no `ELECTRON_RUN_AS_NODE`, no `NODE_OPTIONS`/inspect, asar integrity, app only from the asar.
+  - One process per data directory: Electron's single-instance lock, plus SQLite's exclusive lock held by the server (a dev server on the same folder is refused too). Quitting waits for a running issue or backup, then closes the database.
+  - Data in `%APPDATA%\Receipt App\data`, outside the install folder; demo in its own folder. PDFs from Electron's Chromium in a hidden offline window, checked against the Chrome output (`tests/desktop/electron-pdf.test.ts`).
+  - Full backups (database + archive + assets + manifest), daily and on request, verified after writing; restore from the **נתונים וגיבוי** page keeps the current data aside. `npm run desktop:migrate` moves the browser setup's data, never touching the source.
 
 ---
 
@@ -159,8 +167,8 @@ Each step ends with tests or a manual check before the next one starts.
 | 7 | **Create receipt from hours**: select entries → prefilled form → issue links the hours | Hours lock after issue and unlock if the receipt is cancelled |
 | 8 | Cancellation: linked record + "מבוטל" PDF | The original row and file are byte-identical afterwards. Totals exclude it |
 | 9 | Dashboard: month/year income, hours this month, recent receipts, monthly chart, "New receipt" | Totals follow D2 and D4 |
-| 10 | Import historical receipts + duplicate review UI | All past receipts imported. The flagged pair counts once in totals |
-| 11 | Hardening: backups, startup checks (Chrome found, data dir writable), end-to-end flow test | — |
+| 10 | Import historical receipts + duplicate review UI | The flagged pair counts once in totals (done; the owner records the past receipts) |
+| 11 | Hardening and the Windows desktop app: full backups, startup checks (data dir writable, database lock), installer, end-to-end tests of the packaged app | `npm run test:desktop` passes against the built `.exe` |
 
 ---
 

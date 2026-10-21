@@ -26,6 +26,7 @@ import type { PdfRenderer } from "../pdf/renderer.js";
 import type {
   BusinessSnapshot,
   CustomerSnapshot,
+  DuplicateReview,
   IssueResult,
   LastPayment,
   Receipt,
@@ -442,8 +443,41 @@ function toReceipt(db: DB, r: ReceiptRow): Receipt {
     pdfSha256: r.pdf_sha256,
     workEntries: receiptWorkEntries(db, r.id),
     cancellation: cancellationOf(db, r.id),
+    duplicateReviews: duplicateReviewsOf(db, r.id),
+    duplicatedBy: duplicatesPointingAt(db, r.id),
   };
 }
+
+// Duplicate review (D4, Step 10): read here so a Receipt is complete; decisions are made in imports.ts.
+
+export function duplicateReviewsOf(db: DB, receiptId: number): DuplicateReview[] {
+  return (
+    db
+      .prepare(
+        `SELECT d.status, d.duplicate_of_id, r.number AS duplicate_of_number, d.note, d.created_at
+         FROM duplicate_reviews d LEFT JOIN receipts r ON r.id = d.duplicate_of_id
+         WHERE d.receipt_id = ? ORDER BY d.id DESC`,
+      )
+      .all(receiptId) as { status: DuplicateReview["status"]; duplicate_of_id: number | null; duplicate_of_number: number | null; note: string | null; created_at: string }[]
+  ).map((r) => ({
+    status: r.status,
+    duplicateOfId: r.duplicate_of_id,
+    duplicateOfNumber: r.duplicate_of_number,
+    note: r.note,
+    createdAt: r.created_at,
+  }));
+}
+
+/** Receipts flagged as duplicates of this one (they don't count; this one does). */
+export function duplicatesPointingAt(db: DB, receiptId: number): { id: number; number: number; status: DuplicateReview["status"] }[] {
+  return db
+    .prepare(
+      `SELECT r.id, r.number, s.status FROM receipt_duplicate_state s JOIN receipts r ON r.id = s.receipt_id
+       WHERE s.duplicate_of_id = ? AND s.status IN ('possible', 'confirmed_duplicate') ORDER BY r.number`,
+    )
+    .all(receiptId) as { id: number; number: number; status: DuplicateReview["status"] }[];
+}
+
 
 /** The cancellation record (Step 8), read here so a Receipt is complete; the flow itself is in cancellations.ts. */
 function cancellationOf(db: DB, receiptId: number): Receipt["cancellation"] {

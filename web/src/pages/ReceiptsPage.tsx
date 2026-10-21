@@ -98,10 +98,15 @@ export function ReceiptsPage() {
           <h1>קבלות</h1>
           <p>ארכיון הקבלות לפי תאריך התשלום. ההורדה מחזירה תמיד את הקובץ המקורי שנשמר בהפקה.</p>
         </div>
-        <Link to="/receipts/new" className="btn btn-primary">
-          <PlusIcon />
-          קבלה חדשה
-        </Link>
+        <div className="actions">
+          <Link to="/receipts/import" className="btn">
+            רישום קבלה קודמת
+          </Link>
+          <Link to="/receipts/new" className="btn btn-primary">
+            <PlusIcon />
+            קבלה חדשה
+          </Link>
+        </div>
       </header>
 
       <div className="archive" aria-busy={loading}>
@@ -342,13 +347,13 @@ function Stats({ totals, periodLabel, filtered }: { totals: ArchiveTotals; perio
             <>
               {totals.cancelledCount > 0 && (
                 <>
-                  {totals.cancelledCount} מבוטלות (<bdi dir="ltr">{formatMoney(totals.cancelledAgorot)}</bdi>)
+                  {totals.cancelledCount === 1 ? "מבוטלת אחת" : `${totals.cancelledCount} מבוטלות`} (<bdi dir="ltr">{formatMoney(totals.cancelledAgorot)}</bdi>)
                 </>
               )}
               {totals.cancelledCount > 0 && totals.duplicateCount > 0 && " · "}
               {totals.duplicateCount > 0 && (
                 <>
-                  {totals.duplicateCount} כפולות (<bdi dir="ltr">{formatMoney(totals.duplicateAgorot)}</bdi>)
+                  {totals.duplicateCount === 1 ? "כפולה אחת" : `${totals.duplicateCount} כפולות`} (<bdi dir="ltr">{formatMoney(totals.duplicateAgorot)}</bdi>)
                 </>
               )}
             </>

@@ -3,7 +3,7 @@ import type { IntegrityReport } from "../../../shared/api-types";
 import { useSettings } from "../settings-context";
 import { useIntegrity } from "../integrity-context";
 import { assetUrl } from "../api";
-import { ClockIcon, HomeIcon, PlusIcon, ReceiptIcon, SettingsIcon, UsersIcon } from "./icons";
+import { ArchiveBoxIcon, ClockIcon, HomeIcon, PlusIcon, ReceiptIcon, SettingsIcon, UsersIcon } from "./icons";
 
 const NAV = [
   { to: "/", label: "לוח בקרה", icon: HomeIcon, end: true },
@@ -11,6 +11,7 @@ const NAV = [
   { to: "/customers", label: "לקוחות", icon: UsersIcon },
   { to: "/hours", label: "שעות עבודה", icon: ClockIcon },
   { to: "/settings", label: "הגדרות", icon: SettingsIcon },
+  { to: "/backup", label: "נתונים וגיבוי", icon: ArchiveBoxIcon },
 ];
 
 export function Layout() {

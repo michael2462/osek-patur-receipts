@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import puppeteer, { type Browser } from "puppeteer-core";
+import type { Browser } from "puppeteer-core";
 import { DomainError } from "../domain/errors.js";
 import { PAGE } from "./receipt-template.js";
 
@@ -54,7 +54,8 @@ export class ChromePdfRenderer implements PdfRenderer {
   constructor(private readonly executablePath: string | null) {}
 
   private getBrowser(): Promise<Browser> {
-    if (!this.executablePath) {
+    const executablePath = this.executablePath;
+    if (!executablePath) {
       throw new DomainError(
         "pdf_unavailable",
         "לא נמצא דפדפן Chrome או Edge במחשב, ולכן אי אפשר ליצור PDF. אפשר להגדיר את הנתיב במשתנה CHROME_PATH.",
@@ -62,11 +63,14 @@ export class ChromePdfRenderer implements PdfRenderer {
       );
     }
     if (!this.browser) {
-      const launching = puppeteer.launch({
-        executablePath: this.executablePath,
-        headless: true,
-        args: ["--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync"],
-      });
+      // Loaded on first use: the desktop app renders with Electron's own Chromium and never needs it.
+      const launching = import("puppeteer-core").then(({ default: puppeteer }) =>
+        puppeteer.launch({
+          executablePath,
+          headless: true,
+          args: ["--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync"],
+        }),
+      );
       this.browser = launching;
       launching
         .then((b) => b.once("disconnected", () => this.browser === launching && (this.browser = null)))

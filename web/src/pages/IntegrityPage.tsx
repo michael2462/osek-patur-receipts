@@ -148,6 +148,10 @@ function SafeRecoveryCard({ integrity }: { integrity: IntegrityReport }) {
         </p>
       </div>
       <div className="card-body">
+        <p className="ig-reassure">
+          יש גיבוי מלא מלפני הבעיה? הדרך הפשוטה ביותר היא לשחזר אותו בעמוד <Link to="/backup">נתונים וגיבוי</Link>: מסד הנתונים
+          והקבצים משוחזרים יחד, והתיקייה הנוכחית נשמרת בצד. השלבים שלמטה מיועדים לשחזור ידני.
+        </p>
         {newerBackup && (
           <div className="notice notice-info ig-safe-hint" role="status">
             <div>
@@ -197,9 +201,8 @@ function GeneralAdviceCard() {
       <div className="card-header">
         <h2>איך לגבות נכון</h2>
         <p>
-          לגבות את תיקיית <code className="ig-inline-code">data/</code> כולה, כיחידה אחת: מסד הנתונים והארכיון יחד. הגיבויים האוטומטיים
-          בתיקיית <code className="ig-inline-code">data/backups/</code> מכילים את מסד הנתונים בלבד. הנוהל המלא נמצא בקובץ{" "}
-          <code className="ig-inline-code">RECOVERY.md</code>.
+          מסד הנתונים וקובצי הקבלות מגובים תמיד יחד, כגיבוי מלא: האפליקציה יוצרת גיבוי כזה פעם ביום, ואפשר ליצור גיבוי נוסף, לבדוק
+          גיבויים ולשחזר בעמוד <Link to="/backup">נתונים וגיבוי</Link>. כדאי לשמור מדי פעם עותק גם מחוץ למחשב.
         </p>
       </div>
     </section>

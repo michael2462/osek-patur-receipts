@@ -69,3 +69,33 @@
     align-items: stretch;
   }
 }
+
+/* Duplicate review (D4) */
+
+.rp-dup {
+  display: grid;
+  gap: var(--s-12);
+}
+
+.rp-dup:empty {
+  display: none;
+}
+
+.rp-dup-by {
+  margin: 0;
+  font-size: var(--fs-14);
+}
+
+.rp-dup-log {
+  font-size: var(--fs-13);
+  color: var(--text-muted);
+}
+
+.rp-dup-log summary {
+  cursor: pointer;
+}
+
+.rp-dup-log ul {
+  margin: var(--s-8) 0 0;
+  padding-inline-start: var(--s-24);
+}

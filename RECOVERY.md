@@ -5,29 +5,41 @@ The UI mirrors this page in Hebrew under **שלמות הנתונים** (`/integr
 
 ## 1. What must stay together
 
-Everything lives in `data/` (or `DATA_DIR`):
+Everything lives in the data directory: `%APPDATA%\Receipt App\data\` in the desktop app, the project's
+`data/` (or `DATA_DIR`) in the browser setup.
 
 | Path | Contents | Can it be rebuilt? |
 |---|---|---|
 | `app.db` (+ `app.db-wal`, `app.db-shm` while running) | Every receipt record, customer, work entry, the receipt counter, the audit log | **No** |
-| `archive/YYYY/MM/<number>_<customer>.pdf` | The original PDF of every issued receipt, written once, read-only | **No** (a receipt is never re-rendered, I11) |
+| `archive/YYYY/MM/<number>_<customer>.pdf` | The original PDF of every issued receipt, written once, read-only; cancellation documents (`…_cancel.pdf`) next to them | **No** (a receipt is never re-rendered, I11) |
 | `assets/` | Logo and signature, by content hash | Only by uploading the same images again |
-| `backups/app-YYYY-MM-DD.db` | A snapshot of `app.db` taken at the first start of each day, plus one before every migration | Automatic |
-| `tmp/issuing/`, `tmp/cancelling/`, `quarantine/` | Working files of interrupted issues and cancellations (see §5) | Not needed |
+| `backups/full/receipt-app-backup-<time>/` | Full backups: `app.db`, `archive/`, `assets/` and `manifest.json` (SHA-256 of every file). One automatic backup per day (the newest 10 are kept), plus manual ones | Automatic / on request |
+| `backups/app-YYYY-MM-DD.db` | A snapshot of `app.db` alone, taken at the first start of each day, plus one before every migration | Automatic |
+| `tmp/issuing/`, `tmp/cancelling/`, `tmp/importing/`, `quarantine/` | Working files of interrupted operations (see §5) | Not needed |
 
 `app.db` and `archive/` describe the same receipts from two sides: every row has the path and SHA-256 of
 its PDF, and every receipt-shaped file in the archive must belong to a row. **They must always be
-restored together, from the same moment.** The automatic backups in `backups/` hold the database only.
+restored together, from the same moment.** A full backup holds both; the `app-YYYY-MM-DD.db` snapshots
+hold the database only.
 
-Back up the whole `data/` folder (file sync, external disk, cloud drive). Restoring part of it is what
-creates the situations in §3 and §4.
+The automatic full backups are on the same disk as the data. Copy one regularly off the computer
+(**נתונים וגיבוי → גיבוי לתיקייה אחרת…** to an external disk or a synced folder). Restoring part of a
+backup is what creates the situations in §3 and §4.
 
 ## 2. Normal restore
 
+**Desktop app:** **נתונים וגיבוי**, then **שחזור…** next to a backup (or **שחזור מתיקייה אחרת…** for
+one elsewhere). The app verifies every file of the backup against its manifest, shows the receipt counts
+of the backup and of the current data for confirmation, stops its server, renames the current data
+directory to `data-before-restore-<time>` (nothing is deleted), copies the backup in, verifies the copy,
+and starts again. If anything fails, the original directory is put back.
+
+**By hand** (browser setup, or a backup made by copying the folder):
+
 1. Close the app.
-2. Copy the current `data/` folder somewhere safe, as it is. Nothing is deleted in this procedure.
-3. Copy the backed-up `data/` folder into place, whole: `app.db` and `archive/` from the same backup.
-   Delete stale `app.db-wal` and `app.db-shm` files if the backup did not include them.
+2. Copy the current data directory somewhere safe, as it is. Nothing is deleted in this procedure.
+3. Copy the backup into place: `app.db`, `archive/` and `assets/` from the same backup folder. Delete
+   stale `app.db-wal` and `app.db-shm` files if the backup did not include them.
 4. Start the app and open **שלמות הנתונים**. It should say the data is consistent.
 
 ## 3. What the app checks at every start
@@ -161,6 +173,14 @@ as `…_cancel.pdf`. At startup:
 A missing or changed cancellation document is reported like a missing or changed original (the
 "שלמות הנתונים" page says "הודעת הביטול" next to it) and blocks only that document's download; the
 original receipt is never touched by a cancellation, so it stays available.
+
+### 5.2 Interrupted recordings of earlier receipts
+
+Recording a receipt issued in another system (Step 10) follows the same pattern with the original PDF:
+`tmp/importing/<sha256>.pdf` is written first, the row is committed, and the file is then moved into the
+archive. At startup a pending file whose row exists is moved into the archive after a hash check; one
+with no row goes to `quarantine/NOT-IMPORTED_<timestamp>_<sha256>.pdf` (nothing was recorded; record the
+receipt again).
 
 ## 6. Checklist before contacting anyone about a gap
 

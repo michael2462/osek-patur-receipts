@@ -1,6 +1,8 @@
 # Dependencies and build output
 node_modules/
 web/dist/
+build/
+release/
 *.log
 
 # Runtime data: database, archive, assets, backups, temp files

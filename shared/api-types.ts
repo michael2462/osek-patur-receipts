@@ -283,6 +283,10 @@ export interface Receipt extends ReceiptSummary {
   workEntries: ReceiptHoursLine[];
   /** Set once the receipt is cancelled (Step 8, I6): the append-only record and its separate document. */
   cancellation: ReceiptCancellation | null;
+  /** Duplicate review log of this receipt (D4), newest first; the first entry is the current state. */
+  duplicateReviews: DuplicateReview[];
+  /** Receipts currently flagged as duplicates of this one (they don't count in income; this one does). */
+  duplicatedBy: { id: number; number: number; status: DuplicateStatus }[];
 }
 
 export interface IssueResult {
@@ -554,4 +558,92 @@ export interface Dashboard {
     /** The earliest payment date in the archive; null when there are no receipts. */
     firstPaymentDate: string | null;
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Full backups (release hardening)
+// ---------------------------------------------------------------------------------------------
+
+/** One full backup folder: database snapshot + archive + assets + manifest (server/domain/full-backup.ts). */
+export interface BackupSummary {
+  /** Absolute folder path on this computer. */
+  path: string;
+  name: string;
+  createdAt: string;
+  /** "auto": made at startup, the newest 10 are kept. "manual": made by the user, never removed. */
+  kind: "auto" | "manual";
+  receiptCount: number;
+  highestNumber: number | null;
+  fileCount: number;
+  totalBytes: number;
+  /** True right after writing (verified); null when only listed. */
+  verified: boolean | null;
+}
+
+export interface BackupVerification {
+  ok: boolean;
+  /** Hebrew, one per problem. */
+  problems: string[];
+  receipts: { count: number; highestNumber: number | null; nextNumber: number; cancellations: number } | null;
+  createdAt: string | null;
+}
+
+export interface BackupsOverview {
+  /** The live data directory. */
+  dataDir: string | null;
+  /** Where automatic full backups go. */
+  autoDir: string | null;
+  backups: BackupSummary[];
+  /** The automatic daily database snapshots (database only) in backups/. */
+  snapshots: { file: string; size: number; modifiedAt: string }[];
+  /** Live figures, to compare with a backup. */
+  live: { receiptCount: number; highestNumber: number | null; nextNumber: number };
+  /** True when a backup may be written to a folder chosen by the user (desktop app). */
+  canChooseFolder: boolean;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Historical receipts and duplicate review (Step 10)
+// ---------------------------------------------------------------------------------------------
+
+export type ImportSource = "ypay" | "yeshinvoice" | "invoice4u";
+
+/**
+ * A receipt issued earlier in another system, recorded with its original PDF. The PDF is stored as is
+ * (read-only, sha256), never re-rendered; the row is append-only like every receipt.
+ */
+export interface ImportReceiptInput {
+  sourceSystem: ImportSource;
+  number: number;
+  issueDate: string;
+  paymentDate: string;
+  customerId: number;
+  amountAgorot: number;
+  withholdingAgorot?: number;
+  paymentMethod: PaymentMethod;
+  bankCode?: string | null;
+  branch?: string | null;
+  accountNumber?: string | null;
+  paymentReference?: string | null;
+  description?: string | null;
+  internalNote?: string | null;
+  /** The original PDF, base64. */
+  pdfBase64: string;
+  /** Optional: flag as a possible duplicate of an existing receipt (D4). */
+  possibleDuplicateOfId?: number | null;
+}
+
+export interface DuplicateReviewInput {
+  status: DuplicateStatus;
+  /** Required for possible / confirmed_duplicate: the receipt this one duplicates (the one that counts). */
+  duplicateOfId?: number | null;
+  note?: string | null;
+}
+
+export interface DuplicateReview {
+  status: DuplicateStatus;
+  duplicateOfId: number | null;
+  duplicateOfNumber: number | null;
+  note: string | null;
+  createdAt: string;
 }
