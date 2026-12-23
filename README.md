@@ -1,8 +1,28 @@
-# Receipt app (local)
+# Osek Patur Receipts
 
-A personal receipts, customers and work-hours app for an Israeli עוסק פטור. It runs on this computer only: no account, no cloud, no network access beyond 127.0.0.1.
+A Windows desktop app for an Israeli self-employed business (עוסק פטור): it issues receipts, keeps customers and logs work hours. The interface is in Hebrew. Everything stays on your computer, with no account and no cloud.
 
-The specs are in `receipt-*.md`, the build plan and integrity rules in `IMPLEMENTATION_PLAN.md`, the desktop release checklist in `RELEASE_PLAN.md`.
+![The dashboard in demo mode, with fictional data](docs/dashboard.png)
+
+## Why I built it
+
+I needed receipts, customers and work hours in one simple place, without handing business data to an online service. Receipts are records you can't afford to lose, so most of the work went into integrity: numbers are never skipped, receipts are cancelled but never edited, and every backup is verified.
+
+## Highlights
+
+- Issues numbered PDF receipts and separate cancellation documents
+- Turns logged hours into a receipt
+- Shows income by month, and hours not yet billed
+- Makes verified daily backups and restores them
+- Has a demo mode with fictional data, kept apart from real data
+
+**Stack:** Electron, React, TypeScript, Node.js, SQLite, Vite, Vitest
+
+**Try it:** `npm install`, then `npm run demo`, and open http://127.0.0.1:4400
+
+> This is a personal tool. It hasn't been certified as accounting software: check the requirements with an accountant before relying on it.
+
+The build plan and integrity rules are in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md), and the release checklist is in [RELEASE_PLAN.md](RELEASE_PLAN.md).
 
 ## Windows desktop app
 
